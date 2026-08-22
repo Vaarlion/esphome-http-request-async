@@ -11,7 +11,7 @@
 #   make compile      → ESPHome compile check (codegen + C++, no flash)
 #   make flash        → compile + OTA flash + tail logs  [DEVICE=ip optional]
 #   make logs         → tail device logs without flashing  [DEVICE=ip optional]
-#   make clean        → remove build artefacts (keeps .venv)
+#   make clean        → remove all build artefacts, incl. ESPHome (keeps .venv)
 #   make clean-venv   → remove .venv
 #   make rebuild      → clean + test
 
@@ -19,6 +19,7 @@
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 NATIVE_BUILD   := tests/native/build
+ESPHOME_BUILD  := tests/esphome/.esphome
 NATIVE_RUNNER  := $(NATIVE_BUILD)/test_runner
 NATIVE_CMAKE   := tests/native
 ESPHOME_CONFIG := tests/esphome/test_config.yaml
@@ -142,12 +143,17 @@ $(NATIVE_RUNNER): $(NATIVE_BUILD)/CMakeCache.txt \
 # ── Maintenance ───────────────────────────────────────────────────────────────
 
 .PHONY: clean
-clean:  ## Remove build artefacts and Python cache (keeps .venv)
+clean:  ## Remove ALL build artefacts incl. the ESPHome build tree (keeps .venv)
 	@echo "Cleaning build artefacts…"
 	@rm -rf $(NATIVE_BUILD)
+	@rm -rf $(ESPHOME_BUILD)
+	@rm -rf .pytest_cache
 	@find . -name "__pycache__" -type d -not -path "./.venv/*" -exec rm -rf {} + 2>/dev/null; true
 	@find . -name "*.pyc" -not -path "./.venv/*" -delete 2>/dev/null; true
-	@echo "Done.  (Run 'make clean-venv' to also remove the virtual environment.)"
+	@echo "Done.  The next 'make compile' or 'make flash' rebuilds the ESPHome"
+	@echo "tree from scratch — around a minute per config on a fast multi-core"
+	@echo "machine. The toolchain in ~/.platformio is untouched."
+	@echo "(Run 'make clean-venv' to also remove the virtual environment.)"
 
 .PHONY: upgrade
 upgrade: $(VENV_SENTINEL)  ## Upgrade all Python deps to latest (run after each ESPHome monthly release)

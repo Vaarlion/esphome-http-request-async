@@ -112,7 +112,7 @@ make test-python       # Python tests only — auto-runs `make init` if venv mis
 make compile           # full esphome compile check (2-5 min, no hardware)
 make flash             # compile + OTA flash hardware test suite + tail logs
 make logs              # tail logs from the running device (no reflash)
-make clean             # remove build artefacts (keeps .venv)
+make clean             # remove all build artefacts, incl. the ESPHome build tree
 make clean-venv        # remove .venv (run before make init to force a fresh install)
 make rebuild           # clean + test
 ```
