@@ -66,14 +66,14 @@ sequential scripts (`http post` → `script.execute`) work exactly as written.
 external_components:
   - source:
       type: git
-      url: https://github.com/your-handle/esphome-http-request-async
-      ref: esphome-2026.5
+      url: https://github.com/Vaarlion/esphome-http-request-async
+      ref: esphome-2026.9
     components: [http_request_async]
 ```
 
 Tags follow `esphome-YYYY.MM`. A tag is published only after `make test && make compile`
-passes against that ESPHome version. If a bug is fixed after release, a patch tag
-is published (e.g. `esphome-2026.5.1`).
+passes against that ESPHome version and the hardware test suite passes on a real
+ESP32. If a bug is fixed after release, a patch tag is published (e.g. `esphome-2026.9.1`).
 
 **Latest `main` (tracks the current ESPHome release):**
 
@@ -81,7 +81,7 @@ is published (e.g. `esphome-2026.5.1`).
 external_components:
   - source:
       type: git
-      url: https://github.com/your-handle/esphome-http-request-async
+      url: https://github.com/Vaarlion/esphome-http-request-async
       ref: main
     components: [http_request_async]
 ```
@@ -123,7 +123,7 @@ http_request_async:
 | `task_count` | `1` | See [Concurrency](#concurrency). |
 | `task_stack_size` | `8192` | Decrease only if RAM is very tight. |
 | `task_priority` | `5` | Higher = preempts lower-priority tasks. |
-| `ca_certificate_path` | — | If omitted and `verify_ssl: true`, uses the bundled Mozilla CA store. |
+| `ca_certificate_path` | — | If omitted and `verify_ssl: true`, uses ESP-IDF's common-CAs bundle (covers ~99% of public sites). For uncommon CAs set `esp32: framework: advanced: use_full_certificate_bundle: true`. |
 
 ---
 

@@ -63,8 +63,10 @@ What's covered:
 - `capture_response` default and trigger signature
 - `task_count`, `task_stack_size`, `task_priority` range enforcement
 - `buffer_size_rx/tx` uint16_t overflow rejection
-- `verify_ssl: true` → `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE` enabled, insecure flags off
-- `verify_ssl: false` → insecure flags on, CA bundle NOT attached
+- `verify_ssl: true` → `esp32.require_certificate_bundle()` called (never the raw
+  `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE` option), insecure flags off
+- `verify_ssl: false` → insecure flags on, CA bundle NOT requested
+- `ca_certificate_path` → PEM embedded verbatim, CA bundle NOT requested
 
 When to run: any change to `__init__.py`.
 
@@ -178,9 +180,14 @@ build so an incremental build can't skip them and pass vacuously. The full log
 of each config is kept at `tests/esphome/.esphome/<config>.log`. ESPHome's
 own `WARNING` lines (config validation, deprecations) fail the target too.
 
-The test config (`tests/esphome/test_config.yaml`) exercises all three actions,
-both JSON body forms, both trigger combinations, script parameters of multiple
-types, `collect_headers`, and `request_headers`. Takes 2–5 minutes.
+Two configs are built:
+
+| Config | Purpose |
+|--------|---------|
+| `tests/esphome/test_config.yaml` | All three actions, both JSON body forms, both trigger combinations, script parameters of multiple types, `collect_headers`, `request_headers`. `verify_ssl: false`. |
+| `tests/esphome/test_config_tls.yaml` | Overlay on the above with `verify_ssl: true` — compiles the CA-bundle path (`esp_crt_bundle_attach`), which the first config never reaches. |
+
+Takes 2–5 minutes per config on a cold build.
 
 Run before every commit that touches `.h`, `.cpp`, or `__init__.py`.
 
@@ -223,27 +230,31 @@ stabilise), then repeat every 10 minutes.
 
 **Note:** the ESP32 must be able to reach the test server host on port 8765.
 If it is on an isolated IoT VLAN, open TCP 8765 from that subnet both at the
-router/firewall and on the host OS.
+router/firewall and on the host OS. Tests 14–15 additionally need outbound
+HTTPS (TCP 443) to the internet.
 
 ### What runs
 
-All 12 tests execute sequentially. Look for `[PASS]` / `[FAIL]` per test,
+All 15 tests execute sequentially. Look for `[PASS]` / `[FAIL]` per test,
 and `=== RESULTS: N passed, M failed ===` at the end.
 
 | Test | Endpoint | What it verifies |
 |------|----------|-----------------|
-| 1/12 | `GET /slow?delay=2` | GET completes; `duration_ms ≥ 2000` |
-| 2/12 | `POST /echo` | POST body echoed back by server |
-| 3/12 | `GET /bytes?size=4096` (max=64 B) | Body capped at 64; `content_length` = 4096 |
-| 4/12 | `GET /stream?lines=5` | Chunked: `content_length == body.size()` (not 0) |
-| 5/12 | `GET /fast` | `x-server` header collected; un-requested header absent |
-| 6/12 | `GET /headers` | Custom request header echoed by server |
-| 7/12 | `DELETE /delete` | DELETE returns 200 |
-| 8/12 | `PATCH /patch` | PATCH body echoed; status 200 |
-| 9/12 | `GET /redirect?n=3` | 3 redirects followed; final status 200 |
-| 10/12 | `GET /fast` × 2 | Sequential requests: second fires only after first `on_complete` |
-| 11/12 | `GET /status?code=404` | 404 routes to `on_error`, not `on_response` |
-| 12/12 | `GET /status?code=500` | 500 routes to `on_error`, not `on_response` |
+| 1/15 | `GET /slow?delay=2` | GET completes; `duration_ms ≥ 2000` |
+| 2/15 | `POST /echo` | POST body echoed back by server |
+| 3/15 | `GET /bytes?size=4096` (max=64 B) | Body capped at 64; `content_length` = 4096 |
+| 4/15 | `GET /stream?lines=5` | Chunked: `content_length == body.size()` (not 0) |
+| 5/15 | `GET /fast` | `x-server` header collected; un-requested header absent |
+| 6/15 | `GET /headers` | Custom request header echoed by server |
+| 7/15 | `DELETE /delete` | DELETE returns 200 |
+| 8/15 | `PATCH /patch` | PATCH body echoed; status 200 |
+| 9/15 | `GET /redirect?n=3` | 3 redirects followed; final status 200 |
+| 10/15 | `GET /fast` × 2 | Sequential requests: second fires only after first `on_complete` |
+| 11/15 | `GET /status?code=404` | 404 routes to `on_error`, not `on_response` |
+| 12/15 | `GET /status?code=500` | 500 routes to `on_error`, not `on_response` |
+| 13/15 | `GET /headers` → nested `POST /echo` | Nested action inside `on_response`: chain waits, outer `body` survives the round-trip |
+| 14/15 | `GET https://www.google.com/generate_204` | `verify_ssl: true` with the default common-CAs bundle validates a real public chain (204) |
+| 15/15 | `GET https://self-signed.badssl.com/` | Self-signed certificate is rejected → `on_error`. Only meaningful if 14 passed |
 
 ---
 

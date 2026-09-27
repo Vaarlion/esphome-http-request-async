@@ -20,7 +20,7 @@ virtual environment. Do not install them globally.
 ## First-time setup
 
 ```bash
-git clone https://github.com/your-handle/esphome-http-request-async
+git clone https://github.com/Vaarlion/esphome-http-request-async
 cd esphome-http-request-async
 
 make init       # creates .venv, installs esphome + pytest
@@ -45,6 +45,7 @@ tests/
   native/idf_http_mock.h      Mock state struct for esp_http_client_* calls
   native/idf_http_mock.cpp    Mock implementations; compiled with real IDF source
   esphome/test_config.yaml    ESPHome compile target (Tier 3)
+  esphome/test_config_tls.yaml  Tier 3 overlay: same config with verify_ssl: true
   esphome/hardware_test.yaml  Self-running hardware test suite (Tier 4)
 
 tools/

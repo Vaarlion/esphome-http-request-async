@@ -25,8 +25,8 @@ NATIVE_BUILD   := tests/native/build
 ESPHOME_BUILD  := tests/esphome/.esphome
 NATIVE_RUNNER  := $(NATIVE_BUILD)/test_runner
 NATIVE_CMAKE   := tests/native
-# `make compile` builds each of these
-ESPHOME_CONFIGS := tests/esphome/test_config.yaml
+# `make compile` builds each of these; the TLS overlay compiles the CA-bundle path
+ESPHOME_CONFIGS := tests/esphome/test_config.yaml tests/esphome/test_config_tls.yaml
 # Object dir of the IDF "src" component; glob covers every device name
 ESPHOME_OBJ_DIR = $(ESPHOME_BUILD)/build/*/build/esp-idf/src/CMakeFiles/__idf_src.dir
 # Locations whose warnings fail `make compile` (ERE, matched on "warning:" lines):
@@ -130,7 +130,7 @@ compile: $(VENV_SENTINEL)  ## ESPHome compile check — codegen + C++ compile, n
 # ── Hardware test targets ─────────────────────────────────────────────────────
 #
 # tests/esphome/hardware_test.yaml is a self-running test suite.
-# All 12 tests fire automatically on boot — no HA or dashboard required.
+# All 15 tests fire automatically on boot — no HA or dashboard required.
 #
 # Setup:
 #   1. python3 tools/test_server.py        (on your dev machine, port 8765)

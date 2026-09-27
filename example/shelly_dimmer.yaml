@@ -24,7 +24,7 @@ logger:
 external_components:
   - source:
       type: git
-      url: https://github.com/your-handle/esphome-http-request-async
+      url: https://github.com/Vaarlion/esphome-http-request-async
       ref: main
     components: [http_request_async]
 
