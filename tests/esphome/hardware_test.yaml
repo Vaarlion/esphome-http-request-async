@@ -6,7 +6,7 @@
 # Quick start:
 #   1. python3 tools/test_server.py          (on your dev machine)
 #   2. cp tests/esphome/secrets.yaml.example tests/esphome/secrets.yaml
-#      Fill in: wifi_ssid, wifi_password, api_key, ota_password
+#      Fill in: wifi_ssid, wifi_password, api_key
 #      Set test_server to your dev machine's LAN IP:8765
 #   3. make flash
 #   4. make logs          ← tests start ~1 min after boot
@@ -44,7 +44,7 @@ api:
 
 ota:
   - platform: esphome
-    password: !secret ota_password
+    encryption:          # inherits the api encryption key
 
 logger:
   level: DEBUG
@@ -119,11 +119,11 @@ script:
                   if (response->status_code == 200 && response->duration_ms >= 2000) {
                     id(pass_count)++;
                     ESP_LOGI("hw_test", "[PASS] 1/13 GET slow: status=%d duration=%ums",
-                             response->status_code, response->duration_ms);
+                             response->status_code, (unsigned) response->duration_ms);
                   } else {
                     id(fail_count)++;
                     ESP_LOGE("hw_test", "[FAIL] 1/13 GET slow: status=%d duration=%ums",
-                             response->status_code, response->duration_ms);
+                             response->status_code, (unsigned) response->duration_ms);
                   }
           on_error:
             then:
@@ -446,13 +446,13 @@ script:
                     id(pass_count)++;
                     ESP_LOGI("hw_test",
                              "[PASS] 13/13 Nested: chain waited %ums, outer body intact (%u B)",
-                             elapsed, (unsigned) body.size());
+                             (unsigned) elapsed, (unsigned) body.size());
                   } else {
                     id(fail_count)++;
                     ESP_LOGE("hw_test",
                              "[FAIL] 13/13 Nested: waited=%d (%ums) intact=%d same_len=%d "
                              "(build saw %u B, now %u B)",
-                             waited, elapsed, intact, same_len,
+                             waited, (unsigned) elapsed, intact, same_len,
                              (unsigned) id(nested_seen_len), (unsigned) body.size());
                   }
                   id(nested_done) = true;

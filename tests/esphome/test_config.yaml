@@ -108,7 +108,7 @@ script:
                   format: "status=%d duration=%ums ct=%s body=%s"
                   args:
                     - response->status_code
-                    - response->duration_ms
+                    - (unsigned) response->duration_ms
                     - response->get_response_header("Content-Type").c_str()
                     - body.c_str()
           on_error:

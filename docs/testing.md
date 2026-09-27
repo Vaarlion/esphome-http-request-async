@@ -170,6 +170,14 @@ make compile
 Validates that the Python codegen and generated C++ compile cleanly. Catches
 type mismatches, missing includes, and codegen bugs that unit tests cannot detect.
 
+**Warnings are errors.** Any compiler warning located in the component sources,
+the generated `main.cpp`, or a YAML config fails the target. Lambda warnings
+are reported against the YAML file (ESPHome emits `#line` directives), which is
+why the YAML is in scope. The component's objects are deleted before each
+build so an incremental build can't skip them and pass vacuously. The full log
+of each config is kept at `tests/esphome/.esphome/<config>.log`. ESPHome's
+own `WARNING` lines (config validation, deprecations) fail the target too.
+
 The test config (`tests/esphome/test_config.yaml`) exercises all three actions,
 both JSON body forms, both trigger combinations, script parameters of multiple
 types, `collect_headers`, and `request_headers`. Takes 2–5 minutes.
@@ -195,7 +203,7 @@ python3 tools/test_server.py          # listens on port 8765
 
 ```bash
 cp tests/esphome/secrets.yaml.example tests/esphome/secrets.yaml
-# fill in: wifi_ssid, wifi_password, api_key, ota_password
+# fill in: wifi_ssid, wifi_password, api_key
 # set test_server to your dev machine's LAN IP:8765
 ```
 
@@ -209,6 +217,9 @@ make logs                   # just tail the logs
 
 Tests start automatically ~1 minute after boot (gives WiFi and the API time to
 stabilise), then repeat every 10 minutes.
+
+`make flash` runs the same warning check as `make compile` on
+`hardware_test.yaml` before uploading.
 
 **Note:** the ESP32 must be able to reach the test server host on port 8765.
 If it is on an isolated IoT VLAN, open TCP 8765 from that subnet both at the

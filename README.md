@@ -187,7 +187,7 @@ If the URL is a static string, the shorthand form works:
       then:
         - logger.log:
             format: "status=%d  %u ms  %s"
-            args: [ response->status_code, response->duration_ms, body.c_str() ]
+            args: [ response->status_code, (unsigned) response->duration_ms, body.c_str() ]
     on_error:
       then:
         - logger.log: "Post failed"
@@ -217,7 +217,7 @@ Supported methods: `GET`, `POST`, `PUT`, `DELETE`, `PATCH`.
 |----------|------|-------|
 | `response` | `std::shared_ptr<HttpContainer>` | Always available |
 | `response->status_code` | `int` | HTTP status (200, 404, …) |
-| `response->duration_ms` | `uint32_t` | Total wall-clock time for the request |
+| `response->duration_ms` | `uint32_t` | Total wall-clock time for the request. Cast to `(unsigned)` when logging with `%u` — `uint32_t` is `unsigned long` on ESP32/S2/S3 and `unsigned int` on C3/C6, so an uncast `%u` or `%lu` warns on one of them. |
 | `response->content_length` | `size_t` | Bytes in the body. From `Content-Length` header when present; derived from the captured body size for chunked responses; 0 if `capture_response: false`. |
 | `response->get_response_header("name")` | `std::string` | Case-insensitive; empty if not collected |
 | `body` | `std::string &` | Response body; only when `capture_response: true` |
