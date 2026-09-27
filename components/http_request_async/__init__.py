@@ -115,10 +115,13 @@ async def to_code(config):
             with open(ca_cert_path, encoding="utf-8") as f:
                 cg.add(var.set_ca_certificate(f.read()))
         else:
-            # Use the bundled Mozilla CA store (covers ~99% of public CAs).
-            # For less common CAs, supply ca_certificate_path or call
-            # esp32.require_full_certificate_bundle() from another component.
-            esp32.add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
+            # Request the mbedTLS CA bundle (off by default since ESPHome 2026.9).
+            # The esp32 component picks the common-CAs variant (~99% of public
+            # sites) unless something calls require_full_certificate_bundle() or
+            # the user sets esp32.framework.advanced.use_full_certificate_bundle.
+            # Do not set CONFIG_MBEDTLS_CERTIFICATE_BUNDLE directly: that bypasses
+            # the reconcile job and silently builds the full bundle.
+            esp32.require_certificate_bundle()
 
     esp32.add_idf_sdkconfig_option(
         "CONFIG_ESP_TLS_INSECURE", not config[CONF_VERIFY_SSL]

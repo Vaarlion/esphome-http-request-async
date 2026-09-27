@@ -8,7 +8,7 @@
 #   make test         → run all tests (C++ + Python)
 #   make test-native  → C++ unit tests only (fastest, no ESPHome needed)
 #   make test-python  → Python schema tests only
-#   make compile      → ESPHome compile check (codegen + C++, no flash)
+#   make compile      → ESPHome compile check (codegen + C++, no flash, warnings fail)
 #   make flash        → compile + OTA flash + tail logs  [DEVICE=ip optional]
 #   make logs         → tail device logs without flashing  [DEVICE=ip optional]
 #   make clean        → remove all build artefacts, incl. ESPHome (keeps .venv)
@@ -17,12 +17,22 @@
 
 .DEFAULT_GOAL := help
 
+# bash for `set -o pipefail` in the compile target
+SHELL := /bin/bash
+
 # ── Paths ──────────────────────────────────────────────────────────────────────
 NATIVE_BUILD   := tests/native/build
 ESPHOME_BUILD  := tests/esphome/.esphome
 NATIVE_RUNNER  := $(NATIVE_BUILD)/test_runner
 NATIVE_CMAKE   := tests/native
-ESPHOME_CONFIG := tests/esphome/test_config.yaml
+# `make compile` builds each of these; the TLS overlay compiles the CA-bundle path
+ESPHOME_CONFIGS := tests/esphome/test_config.yaml tests/esphome/test_config_tls.yaml
+# Object dir of the IDF "src" component; glob covers every device name
+ESPHOME_OBJ_DIR = $(ESPHOME_BUILD)/build/*/build/esp-idf/src/CMakeFiles/__idf_src.dir
+# Locations whose warnings fail `make compile` (ERE, matched on "warning:" lines):
+# our sources, generated main.cpp, and any YAML file — ESPHome emits #line
+# directives, so lambda warnings are reported against the config that holds them.
+WARNING_SCOPE   := components/http_request_async/|src/main\.cpp:|[^/ ]+\.yaml:
 PYTHON_TESTS   := tests/python/
 
 # Hardware test — compile-check + flash target
@@ -89,33 +99,55 @@ test-python: $(VENV_SENTINEL)  ## Run Python schema tests (auto-inits venv if ne
 	@$(PYTEST) $(PYTHON_TESTS) -v && echo "$(GREEN)Python tests: PASSED$(RESET)" || \
 	  (echo "$(RED)Python tests: FAILED$(RESET)"; exit 1)
 
+# Compile each config in $(1); fails on a compile error or on any warning in
+# our sources, the generated main.cpp or the YAML lambdas. The IDF build is
+# incremental, so those objects are deleted first — a cached object compiles
+# nothing and would pass the warning check vacuously. pipefail keeps esphome's
+# exit status through tee. ESPHome's own config WARNING lines fail it too.
+define esphome_checked_compile
+	@mkdir -p $(ESPHOME_BUILD)
+	@set -o pipefail; for cfg in $(1); do \
+	  log=$(ESPHOME_BUILD)/$$(basename $$cfg .yaml).log; \
+	  echo "$(BOLD)── $$cfg ──$(RESET)"; \
+	  rm -rf $(ESPHOME_OBJ_DIR)/esphome/components/http_request_async $(ESPHOME_OBJ_DIR)/main.cpp.obj; \
+	  $(ESPHOME) compile $$cfg 2>&1 | tee $$log || \
+	    { echo "$(RED)Compilation: FAILED ($$cfg)$(RESET)"; exit 1; }; \
+	  if grep "warning:" $$log | grep -E "$(WARNING_SCOPE)"; then \
+	    echo "$(RED)Compilation: FAILED — warnings above ($$cfg, full log: $$log)$(RESET)"; exit 1; \
+	  fi; \
+	  if sed 's/\x1b\[[0-9;]*m//g' $$log | grep '^WARNING '; then \
+	    echo "$(RED)Compilation: FAILED — ESPHome config warnings above ($$cfg)$(RESET)"; exit 1; \
+	  fi; \
+	done
+endef
+
 .PHONY: compile
-compile: $(VENV_SENTINEL)  ## ESPHome compile check — codegen + C++ compile, no flash
+compile: $(VENV_SENTINEL)  ## ESPHome compile check — codegen + C++ compile, no flash, warnings are errors
 	@echo "$(BOLD)── ESPHome compilation check ──$(RESET)"
-	@$(ESPHOME) compile $(ESPHOME_CONFIG) && \
-	  echo "$(GREEN)Compilation: PASSED$(RESET)" || \
-	  (echo "$(RED)Compilation: FAILED$(RESET)"; exit 1)
+	$(call esphome_checked_compile,$(ESPHOME_CONFIGS))
+	@echo "$(GREEN)Compilation: PASSED — $(words $(ESPHOME_CONFIGS)) config(s), no warnings$(RESET)"
 
 # ── Hardware test targets ─────────────────────────────────────────────────────
 #
 # tests/esphome/hardware_test.yaml is a self-running test suite.
-# All 12 tests fire automatically on boot — no HA or dashboard required.
+# All 15 tests fire automatically on boot — no HA or dashboard required.
 #
 # Setup:
 #   1. python3 tools/test_server.py        (on your dev machine, port 8765)
 #   2. cp tests/esphome/secrets.yaml.example tests/esphome/secrets.yaml
-#      Fill in wifi_ssid, wifi_password, api_key, ota_password, test_server.
+#      Fill in wifi_ssid, wifi_password, api_key, test_server.
 
 .PHONY: _check-secrets
 _check-secrets:
 	@test -f $(DEVICE_SECRETS) || ( \
 	  echo "$(RED)Missing: $(DEVICE_SECRETS)$(RESET)"; \
 	  echo "  cp tests/esphome/secrets.yaml.example tests/esphome/secrets.yaml"; \
-	  echo "  # fill in wifi_ssid, wifi_password, api_key, ota_password"; \
+	  echo "  # fill in wifi_ssid, wifi_password, api_key"; \
 	  exit 1 )
 
 .PHONY: flash
-flash: $(VENV_SENTINEL) _check-secrets  ## Compile + OTA flash + tail logs  [DEVICE=ip optional]
+flash: $(VENV_SENTINEL) _check-secrets  ## Compile (warnings are errors) + OTA flash + tail logs  [DEVICE=ip optional]
+	$(call esphome_checked_compile,$(HW_TEST_CONFIG))
 	@$(ESPHOME) run $(HW_TEST_CONFIG) $(DEVICE_FLAG)
 
 .PHONY: logs

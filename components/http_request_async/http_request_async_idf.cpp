@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <cinttypes>  // PRIu32
 #include <strings.h>  // strcasecmp
 
 #include "esp_http_client.h"
@@ -76,7 +77,7 @@ void HttpRequestAsyncComponent::setup() {
   this->worker_task_handles_.resize(this->task_count_);
   for (uint8_t i = 0; i < this->task_count_; i++) {
     char task_name[16];
-    snprintf(task_name, sizeof(task_name), "http_async_w_%u", i);
+    snprintf(task_name, sizeof(task_name), "http_async_%u", i);
 
     const BaseType_t ret = xTaskCreate(
         HttpRequestAsyncComponent::worker_task_fn,
@@ -87,14 +88,14 @@ void HttpRequestAsyncComponent::setup() {
         &this->worker_task_handles_[i]);
 
     if (ret != pdPASS) {
-      ESP_LOGE(TAG, "Failed to create worker task %u/%u (stack=%u, priority=%u)",
+      ESP_LOGE(TAG, "Failed to create worker task %u/%u (stack=%" PRIu32 ", priority=%u)",
                i + 1, this->task_count_, this->task_stack_size_, this->task_priority_);
       this->mark_failed();
       return;
     }
   }
 
-  ESP_LOGD(TAG, "Started %u worker task(s) (stack=%u each, priority=%u)",
+  ESP_LOGD(TAG, "Started %u worker task(s) (stack=%" PRIu32 " each, priority=%u)",
            this->task_count_, this->task_stack_size_, this->task_priority_);
 }
 
@@ -122,7 +123,7 @@ void HttpRequestAsyncComponent::loop() {
 
 void HttpRequestAsyncComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "HTTP Request Async:");
-  ESP_LOGCONFIG(TAG, "  Timeout:          %u ms", this->timeout_ms_);
+  ESP_LOGCONFIG(TAG, "  Timeout:          %" PRIu32 " ms", this->timeout_ms_);
   ESP_LOGCONFIG(TAG, "  Follow redirects: %s",
                 this->follow_redirects_ ? "true" : "false");
   ESP_LOGCONFIG(TAG, "  Redirect limit:   %u", this->redirect_limit_);
@@ -133,7 +134,7 @@ void HttpRequestAsyncComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  RX buffer:        %u bytes", this->buffer_size_rx_);
   ESP_LOGCONFIG(TAG, "  TX buffer:        %u bytes", this->buffer_size_tx_);
   ESP_LOGCONFIG(TAG, "  Worker tasks:     %u", this->task_count_);
-  ESP_LOGCONFIG(TAG, "  Worker stack:     %u bytes each (~%u kB total)",
+  ESP_LOGCONFIG(TAG, "  Worker stack:     %" PRIu32 " bytes each (~%" PRIu32 " kB total)",
                 this->task_stack_size_,
                 (this->task_count_ * this->task_stack_size_ + 512) / 1024);
   ESP_LOGCONFIG(TAG, "  Worker priority:  %u", this->task_priority_);
@@ -158,7 +159,7 @@ void HttpRequestAsyncComponent::enqueue_request(PendingRequest *req) {
   if (xQueueSend(this->request_queue_, &req, 0) != pdTRUE) {
     ESP_LOGW(TAG,
              "Request queue full (depth=%u) — dropping request to %s. "
-             "Increase task_stack_size or reduce request rate.",
+             "Increase task_count or reduce request rate.",
              QUEUE_DEPTH, req->url.c_str());
     if (req->on_error_cb) {
       req->on_error_cb();
@@ -445,7 +446,7 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
   // Transport failure is handled by the early-return paths above (success stays false).
   container->success = (container->status_code >= 200 && container->status_code < 400);
 
-  ESP_LOGD(TAG, "%s %s → %d (%u ms, %u bytes)", req->method.c_str(),
+  ESP_LOGD(TAG, "%s %s → %d (%" PRIu32 " ms, %zu bytes)", req->method.c_str(),
            req->url.c_str(), container->status_code, container->duration_ms,
            container->body.size());
 

@@ -25,7 +25,7 @@ api:
 
 ota:
   - platform: esphome
-    password: !secret OTA_PASS
+    encryption:          # inherits the api encryption key
 
 wifi:
   ssid: !secret wifi_ssid
@@ -48,7 +48,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/Vaarlion/esphome-http-request-async.git
-      ref: test/ble-proxy-integration
+      ref: esphome-2026.9
     components: [http_request_async]
 
 http_request_async:
@@ -79,7 +79,7 @@ script:
                   format: "GET  ← status=%d  %ums  server=%s  body=%s"
                   args:
                     - response->status_code
-                    - response->duration_ms
+                    - (unsigned) response->duration_ms
                     - response->get_response_header("x-server").c_str()
                     - body.c_str()
           on_error:
@@ -111,7 +111,7 @@ script:
                   format: "POST ← status=%d  %ums  body=%s"
                   args:
                     - response->status_code
-                    - response->duration_ms
+                    - (unsigned) response->duration_ms
                     - body.c_str()
           on_error:
             then:

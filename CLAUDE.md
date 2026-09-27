@@ -86,7 +86,8 @@ http_request_async/
 │   │       └── esphome/**/*.h      ← empty stubs (types in esphome_compat.h)
 │   └── esphome/
 │       ├── test_config.yaml        ← Tier 3: ESPHome compile check (no secrets, no flash)
-│       ├── hardware_test.yaml      ← Tier 4: self-running hardware test suite (13 tests)
+│       ├── test_config_tls.yaml    ← Tier 3: same config with verify_ssl: true (CA-bundle path)
+│       ├── hardware_test.yaml      ← Tier 4: self-running hardware test suite (15 tests)
 │       ├── secrets.yaml            ← gitignored; copy from secrets.yaml.example
 │       └── secrets.yaml.example   ← template (wifi, api, ota)
 │
@@ -109,8 +110,8 @@ make check-deps        # verify all tools are present and the venv is ready
 make test              # run C++ unit tests + Python schema tests
 make test-native       # C++ tests only (no esphome/python/venv needed)
 make test-python       # Python tests only — auto-runs `make init` if venv missing
-make compile           # full esphome compile check (2-5 min, no hardware)
-make flash             # compile + OTA flash hardware test suite + tail logs
+make compile           # esphome compile check, both configs, warnings fail (no hardware)
+make flash             # warning-checked compile + OTA flash hardware test suite + tail logs
 make logs              # tail logs from the running device (no reflash)
 make clean             # remove all build artefacts, incl. the ESPHome build tree
 make clean-venv        # remove .venv (run before make init to force a fresh install)
@@ -170,13 +171,21 @@ Runs in seconds, no hardware, no ESPHome install needed.
 
 **Tier 3 — ESPHome compile** (`make compile`): Validates that the Python
 codegen and generated C++ both compile. Catches type mismatches and missing
-imports that can't be caught locally. Requires ESPHome installed.
+imports that can't be caught locally. Requires ESPHome installed. Builds
+`test_config.yaml` (`verify_ssl: false`) and `test_config_tls.yaml` (overlay,
+`verify_ssl: true`, compiles the CA-bundle path). Any compiler warning in the
+component sources, the generated `main.cpp` or the YAML lambdas (reported
+against the YAML via `#line`) fails the target; the component's objects are
+deleted first so cached builds can't hide warnings. ESPHome's own `WARNING`
+lines (config validation, deprecations) fail it as well. `make flash` applies
+the same check to `hardware_test.yaml`.
 
 **Tier 4 — Hardware** (`make flash`): Self-running test suite in
 `tests/esphome/hardware_test.yaml`. Flash to an ESP32, watch the logs — all
-13 tests start automatically ~1 min after boot. No HA, no dashboard required.
+15 tests start automatically ~1 min after boot. No HA, no dashboard required.
 Run before tagging a release. Requires `python3 tools/test_server.py` running
-on the dev machine and reachable from the ESP32's network segment.
+on the dev machine and reachable from the ESP32's network segment; tests 14–15
+(HTTPS valid chain / self-signed rejection) also need outbound internet on 443.
 
 ---
 

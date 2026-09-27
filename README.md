@@ -66,14 +66,14 @@ sequential scripts (`http post` → `script.execute`) work exactly as written.
 external_components:
   - source:
       type: git
-      url: https://github.com/your-handle/esphome-http-request-async
-      ref: esphome-2026.5
+      url: https://github.com/Vaarlion/esphome-http-request-async
+      ref: esphome-2026.9
     components: [http_request_async]
 ```
 
 Tags follow `esphome-YYYY.MM`. A tag is published only after `make test && make compile`
-passes against that ESPHome version. If a bug is fixed after release, a patch tag
-is published (e.g. `esphome-2026.5.1`).
+passes against that ESPHome version and the hardware test suite passes on a real
+ESP32. If a bug is fixed after release, a patch tag is published (e.g. `esphome-2026.9.1`).
 
 **Latest `main` (tracks the current ESPHome release):**
 
@@ -81,7 +81,7 @@ is published (e.g. `esphome-2026.5.1`).
 external_components:
   - source:
       type: git
-      url: https://github.com/your-handle/esphome-http-request-async
+      url: https://github.com/Vaarlion/esphome-http-request-async
       ref: main
     components: [http_request_async]
 ```
@@ -123,7 +123,7 @@ http_request_async:
 | `task_count` | `1` | See [Concurrency](#concurrency). |
 | `task_stack_size` | `8192` | Decrease only if RAM is very tight. |
 | `task_priority` | `5` | Higher = preempts lower-priority tasks. |
-| `ca_certificate_path` | — | If omitted and `verify_ssl: true`, uses the bundled Mozilla CA store. |
+| `ca_certificate_path` | — | If omitted and `verify_ssl: true`, uses ESP-IDF's common-CAs bundle (covers ~99% of public sites). For uncommon CAs set `esp32: framework: advanced: use_full_certificate_bundle: true`. |
 
 ---
 
@@ -187,7 +187,7 @@ If the URL is a static string, the shorthand form works:
       then:
         - logger.log:
             format: "status=%d  %u ms  %s"
-            args: [ response->status_code, response->duration_ms, body.c_str() ]
+            args: [ response->status_code, (unsigned) response->duration_ms, body.c_str() ]
     on_error:
       then:
         - logger.log: "Post failed"
@@ -217,7 +217,7 @@ Supported methods: `GET`, `POST`, `PUT`, `DELETE`, `PATCH`.
 |----------|------|-------|
 | `response` | `std::shared_ptr<HttpContainer>` | Always available |
 | `response->status_code` | `int` | HTTP status (200, 404, …) |
-| `response->duration_ms` | `uint32_t` | Total wall-clock time for the request |
+| `response->duration_ms` | `uint32_t` | Total wall-clock time for the request. Cast to `(unsigned)` when logging with `%u` — `uint32_t` is `unsigned long` on ESP32/S2/S3 and `unsigned int` on C3/C6, so an uncast `%u` or `%lu` warns on one of them. |
 | `response->content_length` | `size_t` | Bytes in the body. From `Content-Length` header when present; derived from the captured body size for chunked responses; 0 if `capture_response: false`. |
 | `response->get_response_header("name")` | `std::string` | Case-insensitive; empty if not collected |
 | `body` | `std::string &` | Response body; only when `capture_response: true` |
