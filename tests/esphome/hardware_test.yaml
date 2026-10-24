@@ -1,6 +1,6 @@
 # ESPHome hardware test suite — http_request_async
 #
-# Self-running: all 15 tests start automatically 1 minute after boot,
+# Self-running: all 16 tests start automatically 1 minute after boot,
 # then repeat every 10 minutes. No HA, no button press required.
 #
 # Quick start:
@@ -12,8 +12,8 @@
 #   4. make logs          ← tests start ~1 min after boot
 #
 # Output format in logs:
-#   [PASS] N/15  description
-#   [FAIL] N/15  description: reason
+#   [PASS] N/16  description
+#   [FAIL] N/16  description: reason
 #   === RESULTS: N passed, M failed ===
 #
 # Note: the test server must be reachable from the ESP32's network segment.
@@ -80,18 +80,25 @@ globals:
   - id: fail_count
     type: int
     initial_value: "0"
-  # 13/15: millis() before the nested request is enqueued
+  # 13/16: millis() before the nested request is enqueued
   - id: nested_t0
     type: uint32_t
     initial_value: "0"
-  # 13/15: outer body length seen while the nested JSON body was built
+  # 13/16: outer body length seen while the nested JSON body was built
   - id: nested_seen_len
     type: size_t
     initial_value: "0"
-  # 13/15: set once the on_response chain has finished, on every exit path
+  # 13/16: set once the on_response chain has finished, on every exit path
   - id: nested_done
     type: bool
     initial_value: "false"
+  # 16/16: triggers fired and chain resumptions in stop_target
+  - id: stop_events
+    type: int
+    initial_value: "0"
+  - id: stop_ok
+    type: bool
+    initial_value: "true"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Test runner — sequential; each HTTP action pauses the chain until the response
@@ -107,11 +114,11 @@ script:
       - logger.log: "  http_request_async — hardware test suite "
       - logger.log: "============================================"
 
-      # ── 1/15: GET slow response ───────────────────────────────────────────────
+      # ── 1/16: GET slow response ───────────────────────────────────────────────
       # /slow?delay=2 holds the connection for 2 s before responding.
       # duration_ms ≥ 2000 proves the real wall-clock time was captured and that
       # the main loop was not blocked (BLE scanning and timers keep firing).
-      - logger.log: "[1/15] GET /slow?delay=2 — async + duration ..."
+      - logger.log: "[1/16] GET /slow?delay=2 — async + duration ..."
       - http_request_async.get:
           url: "http://${test_server}/slow?delay=2"
           capture_response: false
@@ -120,21 +127,21 @@ script:
               - lambda: |-
                   if (response->status_code == 200 && response->duration_ms >= 2000) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 1/15 GET slow: status=%d duration=%ums",
+                    ESP_LOGI("hw_test", "[PASS] 1/16 GET slow: status=%d duration=%ums",
                              response->status_code, (unsigned) response->duration_ms);
                   } else {
                     id(fail_count)++;
-                    ESP_LOGE("hw_test", "[FAIL] 1/15 GET slow: status=%d duration=%ums",
+                    ESP_LOGE("hw_test", "[FAIL] 1/16 GET slow: status=%d duration=%ums",
                              response->status_code, (unsigned) response->duration_ms);
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 1/15 GET slow: on_error fired"
+              - logger.log: "[FAIL] 1/16 GET slow: on_error fired"
 
-      # ── 2/15: POST with verbatim body ─────────────────────────────────────────
+      # ── 2/16: POST with verbatim body ─────────────────────────────────────────
       # /echo echoes the request body in the JSON response (1 s delay).
-      - logger.log: "[2/15] POST /echo — body echo ..."
+      - logger.log: "[2/16] POST /echo — body echo ..."
       - http_request_async.post:
           url: "http://${test_server}/echo"
           capture_response: true
@@ -149,23 +156,23 @@ script:
                             (body.find("hw_test") != std::string::npos);
                   if (ok) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 2/15 POST: status=%d body contains 'hw_test'",
+                    ESP_LOGI("hw_test", "[PASS] 2/16 POST: status=%d body contains 'hw_test'",
                              response->status_code);
                   } else {
                     id(fail_count)++;
-                    ESP_LOGE("hw_test", "[FAIL] 2/15 POST: status=%d body=%s",
+                    ESP_LOGE("hw_test", "[FAIL] 2/16 POST: status=%d body=%s",
                              response->status_code, body.c_str());
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 2/15 POST: on_error fired"
+              - logger.log: "[FAIL] 2/16 POST: on_error fired"
 
-      # ── 3/15: Body truncation ─────────────────────────────────────────────────
+      # ── 3/16: Body truncation ─────────────────────────────────────────────────
       # /bytes?size=4096 returns 4096 random bytes with a Content-Length header.
       # max_response_buffer_size: 64 must cap body.size() at 64 while
       # content_length still reflects the full 4096 from the header.
-      - logger.log: "[3/15] Body truncation — /bytes?size=4096, max=64 B ..."
+      - logger.log: "[3/16] Body truncation — /bytes?size=4096, max=64 B ..."
       - http_request_async.get:
           url: "http://${test_server}/bytes?size=4096"
           capture_response: true
@@ -176,24 +183,24 @@ script:
                   bool ok = (body.size() == 64) && (response->content_length == 4096);
                   if (ok) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 3/15 Truncation: body=%u content_length=%u",
+                    ESP_LOGI("hw_test", "[PASS] 3/16 Truncation: body=%u content_length=%u",
                              body.size(), response->content_length);
                   } else {
                     id(fail_count)++;
                     ESP_LOGE("hw_test",
-                             "[FAIL] 3/15 Truncation: body=%u (expect 64) content_length=%u (expect 4096)",
+                             "[FAIL] 3/16 Truncation: body=%u (expect 64) content_length=%u (expect 4096)",
                              body.size(), response->content_length);
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 3/15 Truncation: on_error fired"
+              - logger.log: "[FAIL] 3/16 Truncation: on_error fired"
 
-      # ── 4/15: Chunked response content_length ─────────────────────────────────
+      # ── 4/16: Chunked response content_length ─────────────────────────────────
       # /stream?lines=5 sends 5 JSON lines via chunked TE (no Content-Length).
       # The IDF fix sets content_length = body.size() after the read loop.
       # Expect: content_length > 0 AND content_length == body.size().
-      - logger.log: "[4/15] Chunked content_length — /stream?lines=5 ..."
+      - logger.log: "[4/16] Chunked content_length — /stream?lines=5 ..."
       - http_request_async.get:
           url: "http://${test_server}/stream?lines=5"
           capture_response: true
@@ -205,23 +212,23 @@ script:
                             (response->content_length == body.size());
                   if (ok) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 4/15 Chunked: content_length=%u == body.size()=%u",
+                    ESP_LOGI("hw_test", "[PASS] 4/16 Chunked: content_length=%u == body.size()=%u",
                              response->content_length, body.size());
                   } else {
                     id(fail_count)++;
-                    ESP_LOGE("hw_test", "[FAIL] 4/15 Chunked: content_length=%u body.size()=%u",
+                    ESP_LOGE("hw_test", "[FAIL] 4/16 Chunked: content_length=%u body.size()=%u",
                              response->content_length, body.size());
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 4/15 Chunked: on_error fired"
+              - logger.log: "[FAIL] 4/16 Chunked: on_error fired"
 
-      # ── 5/15: Response headers filter ─────────────────────────────────────────
+      # ── 5/16: Response headers filter ─────────────────────────────────────────
       # Every server response includes X-Server: http_request_async-test.
       # Collect x-server but NOT content-type.
       # Expect: x-server has the right value; content-type is empty (not stored).
-      - logger.log: "[5/15] Response headers filter — /fast ..."
+      - logger.log: "[5/16] Response headers filter — /fast ..."
       - http_request_async.get:
           url: "http://${test_server}/fast"
           capture_response: false
@@ -235,23 +242,23 @@ script:
                   bool ok = (xs == "http_request_async-test") && ct.empty();
                   if (ok) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 5/15 Headers filter: x-server='%s' content-type=''",
+                    ESP_LOGI("hw_test", "[PASS] 5/16 Headers filter: x-server='%s' content-type=''",
                              xs.c_str());
                   } else {
                     id(fail_count)++;
                     ESP_LOGE("hw_test",
-                             "[FAIL] 5/15 Headers filter: x-server='%s' content-type='%s'",
+                             "[FAIL] 5/16 Headers filter: x-server='%s' content-type='%s'",
                              xs.c_str(), ct.c_str());
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 5/15 Headers filter: on_error fired"
+              - logger.log: "[FAIL] 5/16 Headers filter: on_error fired"
 
-      # ── 6/15: Request header injection ────────────────────────────────────────
+      # ── 6/16: Request header injection ────────────────────────────────────────
       # /headers echoes all incoming request headers as JSON in the body.
       # Expect: the custom sentinel value appears in the echoed body.
-      - logger.log: "[6/15] Request header injection — /headers ..."
+      - logger.log: "[6/16] Request header injection — /headers ..."
       - http_request_async.get:
           url: "http://${test_server}/headers"
           capture_response: true
@@ -264,20 +271,20 @@ script:
                   bool ok = (body.find("sentinel-abc123") != std::string::npos);
                   if (ok) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 6/15 Header injection: sentinel found in echo");
+                    ESP_LOGI("hw_test", "[PASS] 6/16 Header injection: sentinel found in echo");
                   } else {
                     id(fail_count)++;
                     ESP_LOGE("hw_test",
-                             "[FAIL] 6/15 Header injection: sentinel not in body: %.200s",
+                             "[FAIL] 6/16 Header injection: sentinel not in body: %.200s",
                              body.c_str());
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 6/15 Header injection: on_error fired"
+              - logger.log: "[FAIL] 6/16 Header injection: on_error fired"
 
-      # ── 7/15: DELETE method ────────────────────────────────────────────────────
-      - logger.log: "[7/15] DELETE method — /delete ..."
+      # ── 7/16: DELETE method ────────────────────────────────────────────────────
+      - logger.log: "[7/16] DELETE method — /delete ..."
       - http_request_async.send:
           method: DELETE
           url: "http://${test_server}/delete"   # DELETE /delete
@@ -287,19 +294,19 @@ script:
               - lambda: |-
                   if (response->status_code == 200) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 7/15 DELETE: status=%d", response->status_code);
+                    ESP_LOGI("hw_test", "[PASS] 7/16 DELETE: status=%d", response->status_code);
                   } else {
                     id(fail_count)++;
-                    ESP_LOGE("hw_test", "[FAIL] 7/15 DELETE: status=%d", response->status_code);
+                    ESP_LOGE("hw_test", "[FAIL] 7/16 DELETE: status=%d", response->status_code);
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 7/15 DELETE: on_error fired"
+              - logger.log: "[FAIL] 7/16 DELETE: on_error fired"
 
-      # ── 8/15: PATCH method ─────────────────────────────────────────────────────
+      # ── 8/16: PATCH method ─────────────────────────────────────────────────────
       # /patch echoes the request body in the JSON response.
-      - logger.log: "[8/15] PATCH method — /patch ..."
+      - logger.log: "[8/16] PATCH method — /patch ..."
       - http_request_async.send:
           method: PATCH
           url: "http://${test_server}/patch"   # PATCH /patch
@@ -313,21 +320,21 @@ script:
                             (body.find("hw_test") != std::string::npos);
                   if (ok) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 8/15 PATCH: status=%d body echoed",
+                    ESP_LOGI("hw_test", "[PASS] 8/16 PATCH: status=%d body echoed",
                              response->status_code);
                   } else {
                     id(fail_count)++;
-                    ESP_LOGE("hw_test", "[FAIL] 8/15 PATCH: status=%d body=%s",
+                    ESP_LOGE("hw_test", "[FAIL] 8/16 PATCH: status=%d body=%s",
                              response->status_code, body.c_str());
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 8/15 PATCH: on_error fired"
+              - logger.log: "[FAIL] 8/16 PATCH: on_error fired"
 
-      # ── 9/15: Redirect following ───────────────────────────────────────────────
+      # ── 9/16: Redirect following ───────────────────────────────────────────────
       # /redirect?n=3 chains three HTTP 302s before landing on /fast (200).
-      - logger.log: "[9/15] Redirect following — /redirect?n=3 ..."
+      - logger.log: "[9/16] Redirect following — /redirect?n=3 ..."
       - http_request_async.get:
           url: "http://${test_server}/redirect?n=3"
           capture_response: false
@@ -336,74 +343,74 @@ script:
               - lambda: |-
                   if (response->status_code == 200) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 9/15 Redirect: followed 3 hops, final status=%d",
+                    ESP_LOGI("hw_test", "[PASS] 9/16 Redirect: followed 3 hops, final status=%d",
                              response->status_code);
                   } else {
                     id(fail_count)++;
-                    ESP_LOGE("hw_test", "[FAIL] 9/15 Redirect: status=%d (expected 200)",
+                    ESP_LOGE("hw_test", "[FAIL] 9/16 Redirect: status=%d (expected 200)",
                              response->status_code);
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 9/15 Redirect: on_error fired (limit exceeded or network error)"
+              - logger.log: "[FAIL] 9/16 Redirect: on_error fired (limit exceeded or network error)"
 
-      # ── 10/15: Sequential requests — two back-to-back GETs in one script ────────
+      # ── 10/16: Sequential requests — two back-to-back GETs in one script ────────
       # The second request must not start until the first on_complete fires.
       # Both must succeed. This exercises the play_complex() resume chain.
-      - logger.log: "[10/15] Sequential requests — two back-to-back GETs ..."
+      - logger.log: "[10/16] Sequential requests — two back-to-back GETs ..."
       - http_request_async.get:
           url: "http://${test_server}/fast"
           capture_response: false
           on_response:
             then:
-              - logger.log: "[10/15] Sequential: request A done"
+              - logger.log: "[10/16] Sequential: request A done"
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 10/15 Sequential: request A on_error"
+              - logger.log: "[FAIL] 10/16 Sequential: request A on_error"
       - http_request_async.get:
           url: "http://${test_server}/fast"
           capture_response: false
           on_response:
             then:
               - lambda: id(pass_count)++;
-              - logger.log: "[PASS] 10/15 Sequential: both requests completed"
+              - logger.log: "[PASS] 10/16 Sequential: both requests completed"
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 10/15 Sequential: request B on_error"
+              - logger.log: "[FAIL] 10/16 Sequential: request B on_error"
 
-      # ── 11/15: HTTP 404 routes to on_error, not on_response ───────────────────
+      # ── 11/16: HTTP 404 routes to on_error, not on_response ───────────────────
       # The component treats 4xx and 5xx as errors. on_response must NOT fire.
-      - logger.log: "[11/15] 4xx→on_error — /status/404 ..."
+      - logger.log: "[11/16] 4xx→on_error — /status/404 ..."
       - http_request_async.get:
           url: "http://${test_server}/status?code=404"
           capture_response: false
           on_response:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 11/15 4xx→on_error: on_response fired (expected on_error)"
+              - logger.log: "[FAIL] 11/16 4xx→on_error: on_response fired (expected on_error)"
           on_error:
             then:
               - lambda: id(pass_count)++;
-              - logger.log: "[PASS] 11/15 4xx→on_error: on_error fired correctly"
+              - logger.log: "[PASS] 11/16 4xx→on_error: on_error fired correctly"
 
-      # ── 12/15: HTTP 500 routes to on_error, not on_response ───────────────────
-      - logger.log: "[12/15] 5xx→on_error — /status/500 ..."
+      # ── 12/16: HTTP 500 routes to on_error, not on_response ───────────────────
+      - logger.log: "[12/16] 5xx→on_error — /status/500 ..."
       - http_request_async.get:
           url: "http://${test_server}/status?code=500"
           capture_response: false
           on_response:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 12/15 5xx→on_error: on_response fired (expected on_error)"
+              - logger.log: "[FAIL] 12/16 5xx→on_error: on_response fired (expected on_error)"
           on_error:
             then:
               - lambda: id(pass_count)++;
-              - logger.log: "[PASS] 12/15 5xx→on_error: on_error fired correctly"
+              - logger.log: "[PASS] 12/16 5xx→on_error: on_error fired correctly"
 
-      # ── 13/15: Nested request inside on_response (reference in Ts...) ──────────
+      # ── 13/16: Nested request inside on_response (reference in Ts...) ──────────
       # A nested action carries the outer body through the async round-trip as a
       # std::string & inside the callback closures. The checks below fail loudly
       # if what comes back is a dangling reference rather than an owned copy.
@@ -413,7 +420,7 @@ script:
       # The wait_until is required: a trigger's `then:` block is an independent
       # automation, so this script resumes without waiting for it. Every other test
       # increments synchronously inside its trigger, this one does not.
-      - logger.log: "[13/15] Nested request inside on_response — chained args ..."
+      - logger.log: "[13/16] Nested request inside on_response — chained args ..."
       - lambda: |-
           id(nested_seen_len) = 0;
           id(nested_done) = false;
@@ -447,12 +454,12 @@ script:
                   if (waited && intact && same_len) {
                     id(pass_count)++;
                     ESP_LOGI("hw_test",
-                             "[PASS] 13/15 Nested: chain waited %ums, outer body intact (%u B)",
+                             "[PASS] 13/16 Nested: chain waited %ums, outer body intact (%u B)",
                              (unsigned) elapsed, (unsigned) body.size());
                   } else {
                     id(fail_count)++;
                     ESP_LOGE("hw_test",
-                             "[FAIL] 13/15 Nested: waited=%d (%ums) intact=%d same_len=%d "
+                             "[FAIL] 13/16 Nested: waited=%d (%ums) intact=%d same_len=%d "
                              "(build saw %u B, now %u B)",
                              waited, (unsigned) elapsed, intact, same_len,
                              (unsigned) id(nested_seen_len), (unsigned) body.size());
@@ -463,7 +470,7 @@ script:
               - lambda: |-
                   id(fail_count)++;
                   id(nested_done) = true;
-              - logger.log: "[FAIL] 13/15 Nested: outer request on_error fired"
+              - logger.log: "[FAIL] 13/16 Nested: outer request on_error fired"
 
       # Hold here so test 13 is counted before the next test starts
       - wait_until:
@@ -473,12 +480,12 @@ script:
       - lambda: |-
           if (!id(nested_done)) {
             id(fail_count)++;
-            ESP_LOGE("hw_test", "[FAIL] 13/15 Nested: timed out — chain never resumed");
+            ESP_LOGE("hw_test", "[FAIL] 13/16 Nested: timed out — chain never resumed");
           }
 
-      # ── 14/15: HTTPS with a valid public chain ────────────────────────────────
+      # ── 14/16: HTTPS with a valid public chain ────────────────────────────────
       # Chains to GTS Root R1 / GlobalSign Root CA, both in the common-CAs bundle
-      - logger.log: "[14/15] HTTPS valid chain — https://www.google.com/generate_204 ..."
+      - logger.log: "[14/16] HTTPS valid chain — https://www.google.com/generate_204 ..."
       - http_request_async.get:
           url: "https://www.google.com/generate_204"
           capture_response: false
@@ -487,32 +494,74 @@ script:
               - lambda: |-
                   if (response->status_code == 204) {
                     id(pass_count)++;
-                    ESP_LOGI("hw_test", "[PASS] 14/15 HTTPS valid chain: status=%d",
+                    ESP_LOGI("hw_test", "[PASS] 14/16 HTTPS valid chain: status=%d",
                              response->status_code);
                   } else {
                     id(fail_count)++;
-                    ESP_LOGE("hw_test", "[FAIL] 14/15 HTTPS valid chain: status=%d (expected 204)",
+                    ESP_LOGE("hw_test", "[FAIL] 14/16 HTTPS valid chain: status=%d (expected 204)",
                              response->status_code);
                   }
           on_error:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 14/15 HTTPS valid chain: on_error fired (bundle missing, no internet, or DNS)"
+              - logger.log: "[FAIL] 14/16 HTTPS valid chain: on_error fired (bundle missing, no internet, or DNS)"
 
-      # ── 15/15: HTTPS with a self-signed certificate must be rejected ─────────
-      # Only meaningful if 14/15 passed; otherwise on_error may just mean no internet
-      - logger.log: "[15/15] HTTPS self-signed rejected — https://self-signed.badssl.com/ ..."
+      # ── 15/16: HTTPS with a self-signed certificate must be rejected ─────────
+      # Only meaningful if 14/16 passed; otherwise on_error may just mean no internet
+      - logger.log: "[15/16] HTTPS self-signed rejected — https://self-signed.badssl.com/ ..."
       - http_request_async.get:
           url: "https://self-signed.badssl.com/"
           capture_response: false
           on_response:
             then:
               - lambda: id(fail_count)++;
-              - logger.log: "[FAIL] 15/15 HTTPS self-signed: handshake accepted — verification is OFF"
+              - logger.log: "[FAIL] 15/16 HTTPS self-signed: handshake accepted — verification is OFF"
           on_error:
             then:
               - lambda: id(pass_count)++;
-              - logger.log: "[PASS] 15/15 HTTPS self-signed: rejected by certificate verification"
+              - logger.log: "[PASS] 15/16 HTTPS self-signed: rejected by certificate verification"
+
+      # ── 16/16: script.stop drops every request in flight ─────────────────────
+      # Two parallel runs are stopped mid-request: neither may fire a trigger or
+      # resume its chain once the responses arrive. A run started after the stop
+      # must still complete.
+      - logger.log: "[16/16] script.stop with two requests in flight ..."
+      - lambda: |-
+          id(stop_events) = 0;
+          id(stop_ok) = true;
+      - script.execute: stop_target
+      - script.execute: stop_target
+      - lambda: |-
+          if (!id(stop_target).is_running()) {
+            id(stop_ok) = false;
+            ESP_LOGE("hw_test", "[FAIL] 16/16 not running with two requests in flight");
+          }
+      - script.stop: stop_target
+      - lambda: |-
+          if (id(stop_target).is_running()) {
+            id(stop_ok) = false;
+            ESP_LOGE("hw_test", "[FAIL] 16/16 still running after script.stop");
+          }
+      - delay: 5s
+      - lambda: |-
+          if (id(stop_events) != 0) {
+            id(stop_ok) = false;
+            ESP_LOGE("hw_test", "[FAIL] 16/16 %d callback(s) ran after script.stop", id(stop_events));
+          }
+      - script.execute: stop_target
+      - wait_until:
+          condition:
+            lambda: return id(stop_events) >= 2;
+          timeout: 15s
+      - lambda: |-
+          if (id(stop_ok) && id(stop_events) == 2) {
+            id(pass_count)++;
+            ESP_LOGI("hw_test", "[PASS] 16/16 script.stop: stale callbacks dropped, next run completed");
+          } else {
+            id(fail_count)++;
+            ESP_LOGE("hw_test", "[FAIL] 16/16 script.stop: ok=%d events=%d (expected 2 after restart)",
+                     id(stop_ok), id(stop_events));
+          }
 
       # ── Final summary ──────────────────────────────────────────────────────────
       - lambda: |-
@@ -525,6 +574,21 @@ script:
                      id(pass_count), id(fail_count), total);
           }
           ESP_LOGI("hw_test", "============================================");
+
+  # 16/16: target of script.stop; counts every trigger and the chain resumption
+  - id: stop_target
+    mode: parallel
+    then:
+      - http_request_async.get:
+          url: "http://${test_server}/slow?delay=2"
+          capture_response: false
+          on_response:
+            then:
+              - lambda: id(stop_events)++;
+          on_error:
+            then:
+              - lambda: id(stop_events)++;
+      - lambda: id(stop_events)++;
 
 # ── Auto-run trigger ──────────────────────────────────────────────────────────
 # Fires 1 minute after boot (gives WiFi, DHCP, and the API time to stabilise),

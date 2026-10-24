@@ -122,7 +122,7 @@ compile: $(VENV_SENTINEL)  ## ESPHome compile check — codegen + C++ compile, n
 # ── Hardware test targets ─────────────────────────────────────────────────────
 #
 # tests/esphome/hardware_test.yaml is a self-running test suite.
-# All 15 tests fire automatically on boot — no HA or dashboard required.
+# All 16 tests fire automatically on boot — no HA or dashboard required.
 #
 # Setup:
 #   1. python3 tools/test_server.py        (on your dev machine, port 8765)

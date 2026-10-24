@@ -362,10 +362,11 @@ instances with different `verify_ssl` settings and route requests accordingly.
 
 ### No request cancellation
 
-Once a request is enqueued it runs to completion or until it times out. Calling
-`stop_complex()` on the action (or aborting the parent script) suppresses the
-callbacks via the alive-flag mechanism but does not abort the underlying network
-transfer — the worker task keeps running.
+Once a request is enqueued it runs to completion or until it times out. Stopping
+the parent script (`script.stop`, `mode: restart`) suppresses the `on_response` /
+`on_error` triggers of every request it has in flight and does not resume the
+chain, but does not abort the underlying network transfer — the worker task keeps
+running.
 
 ### JSON `dict` form: string values only
 

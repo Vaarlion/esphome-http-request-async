@@ -101,7 +101,7 @@ make test           # full suite before commit
 | `__init__.py` — any `CONFIG_SCHEMA` key | A `TestHubSchema` test |
 | `__init__.py` — any action schema key | A `TestGetActionSchema` / `TestPostActionSchema` test |
 | `http_request_async.h` — `enqueue_request()` | A test for the changed behaviour |
-| `http_request_async.h` — `play_complex()` alive-flag | `AliveGuardPreventsStaleCallbacks` updated |
+| `http_request_async.h` — `play_complex()` / `stop()` generation | `StopSuppressesEveryInFlightRequest` updated |
 | `http_request_async_idf.cpp` — `execute_request_()` | An `Idf*` test in `tests/native/main.cpp` |
 
 ---
