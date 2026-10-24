@@ -25,13 +25,9 @@ NATIVE_BUILD   := tests/native/build
 ESPHOME_BUILD  := tests/esphome/.esphome
 NATIVE_RUNNER  := $(NATIVE_BUILD)/test_runner
 NATIVE_CMAKE   := tests/native
-# `make compile` builds each of these; the TLS overlay compiles the CA-bundle path
 ESPHOME_CONFIGS := tests/esphome/test_config.yaml tests/esphome/test_config_tls.yaml
-# Object dir of the IDF "src" component; glob covers every device name
 ESPHOME_OBJ_DIR = $(ESPHOME_BUILD)/build/*/build/esp-idf/src/CMakeFiles/__idf_src.dir
-# Locations whose warnings fail `make compile` (ERE, matched on "warning:" lines):
-# our sources, generated main.cpp, and any YAML file — ESPHome emits #line
-# directives, so lambda warnings are reported against the config that holds them.
+# YAML: lambda warnings are reported against the config file (#line)
 WARNING_SCOPE   := components/http_request_async/|src/main\.cpp:|[^/ ]+\.yaml:
 PYTHON_TESTS   := tests/python/
 
@@ -99,11 +95,7 @@ test-python: $(VENV_SENTINEL)  ## Run Python schema tests (auto-inits venv if ne
 	@$(PYTEST) $(PYTHON_TESTS) -v && echo "$(GREEN)Python tests: PASSED$(RESET)" || \
 	  (echo "$(RED)Python tests: FAILED$(RESET)"; exit 1)
 
-# Compile each config in $(1); fails on a compile error or on any warning in
-# our sources, the generated main.cpp or the YAML lambdas. The IDF build is
-# incremental, so those objects are deleted first — a cached object compiles
-# nothing and would pass the warning check vacuously. pipefail keeps esphome's
-# exit status through tee. ESPHome's own config WARNING lines fail it too.
+# Objects are deleted first: a cached object emits no warnings
 define esphome_checked_compile
 	@mkdir -p $(ESPHOME_BUILD)
 	@set -o pipefail; for cfg in $(1); do \

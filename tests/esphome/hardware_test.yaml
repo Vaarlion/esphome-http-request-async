@@ -20,9 +20,7 @@
 # If the ESP32 is on an isolated IoT VLAN, allow TCP from that subnet to
 # the test server host on port 8765 (both at the router and on the host OS).
 #
-# Tests 14–15 need outbound HTTPS (TCP 443) to the internet: they validate a
-# real public certificate chain against the on-device CA bundle, and check that
-# a self-signed one is rejected.
+# Tests 14–15 need outbound HTTPS (TCP 443) to the internet.
 
 substitutions:
   device_name: http-async-hw-test
@@ -66,7 +64,7 @@ external_components:
 http_request_async:
   id: http_client
   timeout: 10s
-  verify_ssl: true        # tests 14–15; plain-HTTP tests 1–13 are unaffected
+  verify_ssl: true
   follow_redirects: true
   redirect_limit: 5
   buffer_size_rx: 2048
@@ -479,10 +477,7 @@ script:
           }
 
       # ── 14/15: HTTPS with a valid public chain ────────────────────────────────
-      # verify_ssl: true without ca_certificate_path → the esp32 component builds
-      # the common-CAs (CMN) bundle. www.google.com chains to GTS Root R1 /
-      # GlobalSign Root CA, both in CMN. A 204 proves the handshake verified
-      # against the on-device bundle.
+      # Chains to GTS Root R1 / GlobalSign Root CA, both in the common-CAs bundle
       - logger.log: "[14/15] HTTPS valid chain — https://www.google.com/generate_204 ..."
       - http_request_async.get:
           url: "https://www.google.com/generate_204"
@@ -505,10 +500,7 @@ script:
               - logger.log: "[FAIL] 14/15 HTTPS valid chain: on_error fired (bundle missing, no internet, or DNS)"
 
       # ── 15/15: HTTPS with a self-signed certificate must be rejected ─────────
-      # Proves verify_ssl: true really verifies: if the handshake succeeded here,
-      # verification is off (e.g. CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY leaked).
-      # Only meaningful when 14/15 passed — on its own, on_error could also mean
-      # "no internet".
+      # Only meaningful if 14/15 passed; otherwise on_error may just mean no internet
       - logger.log: "[15/15] HTTPS self-signed rejected — https://self-signed.badssl.com/ ..."
       - http_request_async.get:
           url: "https://self-signed.badssl.com/"

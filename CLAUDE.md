@@ -291,6 +291,11 @@ ESPHome's codebase eventually):
 - **Methods**: `lower_snake_case()`
 - **Classes**: `UpperCamelCase`
 - **Constants**: `UPPER_SNAKE_CASE`
+- **Comments: minimal.** Only a non-obvious *why*, one line where possible. Never
+  narrate what changed or when ("since 2026.9", "instead of X", "no longer") and
+  never restate the code — history belongs in git.
+- **Commit messages: minimal.** A subject line plus, if needed, a line or two
+  of *why*. No list of what changed — the diff shows that.
 - **No `#define` for constants** — use `const` or `enum class`
 - **Always `this->`** for member access
 - **`protected` not `private`** for fields that subclasses may need
