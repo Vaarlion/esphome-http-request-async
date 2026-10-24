@@ -143,6 +143,7 @@ EXPECT_EQ(g_idf_mock.set_redirection_call_count, 2);
 | `NullCallbacksDoNotCrashOnNetworkDown` | no crash when callbacks null + network down |
 | `ContentLengthMatchesResponseBodySize` | content_length == body.size() when captured |
 | `IsRunningFollowsRequestLifecycle` | is_running() true during flight, false after complete |
+| `IsRunningStaysTrueUntilEveryInvocationCompletes` | is_running() stays true while an overlapping invocation is in flight |
 | `IsRunningPropagatesIntoChainedActions` | is_running() true while chained action runs (mode:single) |
 | `StopClearsIsRunningAndSuppressesCallbacks` | stop_complex() clears is_running(), blocks callbacks |
 

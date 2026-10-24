@@ -106,9 +106,7 @@ async def to_code(config):
     cg.add(var.set_task_count(config[CONF_TASK_COUNT]))
     cg.add(var.set_useragent(config[CONF_USERAGENT]))
 
-    # Re-enable the ESP-IDF HTTP client component (excluded by default to reduce
-    # compile time when not needed).
-    esp32.include_builtin_idf_component("esp_http_client")
+    esp32.request_http_client()
 
     if config[CONF_VERIFY_SSL]:
         if ca_cert_path := config.get(CONF_CA_CERTIFICATE_PATH):

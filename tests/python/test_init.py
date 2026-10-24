@@ -351,6 +351,13 @@ class TestSslCodegen:
 
             return mock_esp32
 
+    @pytest.mark.parametrize("verify_ssl", [True, False])
+    def test_requests_http_client(self, verify_ssl):
+        """request_http_client() also requests esp_tls, which the client links even for plain http."""
+        mock_esp32 = self._run_to_code({"verify_ssl": verify_ssl})
+        mock_esp32.request_http_client.assert_called_once_with()
+        mock_esp32.include_builtin_idf_component.assert_not_called()
+
     def test_verify_ssl_true_requires_certificate_bundle(self):
         """verify_ssl: true must request the bundle, not set its sdkconfig option directly."""
         mock_esp32 = self._run_to_code({"verify_ssl": True})

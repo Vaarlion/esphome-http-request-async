@@ -618,11 +618,11 @@ TEST(HttpRequestAsync, ContentLengthMatchesResponseBodySize) {
 
 // ── is_running() follows the request lifecycle ────────────────────────────────
 //
-// is_running() returns is_waiting_, which must be:
+// is_running() must be:
 //   false  → before play_complex() is called
 //   true   → after play_complex() returns (request enqueued but not dispatched)
 //   true   → after worker processes request (response in queue, loop() not yet run)
-//   false  → after loop() fires on_complete_cb (is_waiting_ set to false there)
+//   false  → after loop() fires on_complete_cb
 //
 // ESPHome's automation engine uses is_running() to gate re-entry for scripts
 // with mode: single. An incorrect value would cause either a stalled script or
@@ -645,7 +645,28 @@ TEST(HttpRequestAsync, IsRunningFollowsRequestLifecycle) {
   EXPECT_TRUE(action.is_running());    // response in queue, loop() not yet called
 
   comp.pump_responses();
-  EXPECT_FALSE(action.is_running());   // on_complete_cb fired: is_waiting_ = false
+  EXPECT_FALSE(action.is_running());   // on_complete_cb fired: play_next_() decremented num_running_
+}
+
+// ── is_running() counts overlapping invocations (mode: parallel / queued) ────
+
+TEST(HttpRequestAsync, IsRunningStaysTrueUntilEveryInvocationCompletes) {
+  MockHttpRequestAsyncComponent comp;
+  comp.set_next_response({200, "ok"});
+
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+
+  action.play_complex();
+  comp.pump_worker();     // first response queued
+  action.play_complex();  // second request still waiting for the worker
+
+  comp.pump_responses();
+  EXPECT_TRUE(action.is_running());   // first completed, second in flight
+
+  comp.tick();
+  EXPECT_FALSE(action.is_running());
 }
 
 // ── MockNextAction ────────────────────────────────────────────────────────────
@@ -691,9 +712,9 @@ TEST(HttpRequestAsync, IsRunningPropagatesIntoChainedActions) {
 
   comp.pump_worker();
   comp.pump_responses();
-  // on_complete_cb fired: is_waiting_ = false, play_next_() → next_action.play_complex()
+  // on_complete_cb fired: play_next_() → next_action.play_complex()
   EXPECT_TRUE(next_action.is_running());   // chained action is now running
-  EXPECT_TRUE(action.is_running());        // must propagate: false || is_running_next_()
+  EXPECT_TRUE(action.is_running());        // must propagate via is_running_next_()
 
   next_action.finish();
   EXPECT_FALSE(action.is_running());       // chain fully complete
@@ -718,10 +739,10 @@ TEST(HttpRequestAsync, StopClearsIsRunningAndSuppressesCallbacks) {
   EXPECT_TRUE(action.is_running());
 
   action.stop_complex();               // real ESPHome calling convention
-  EXPECT_FALSE(action.is_running());   // is_waiting_ = false, num_running_ = 0
+  EXPECT_FALSE(action.is_running());   // num_running_ = 0
 
   // The request is still in flight — process it and verify is_running() stays false
-  // and no callback reinstates is_waiting_ = true (alive_ guard blocks on_complete_cb).
+  // (alive_ guard blocks on_complete_cb).
   comp.pump_worker();
   comp.pump_responses();
 
