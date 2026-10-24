@@ -57,18 +57,14 @@ def mock_esphome_core():
     ESPHome 2026.x uses CORE.target_platform (a Platform StrEnum, e.g. 'esp32')
     for platform checks instead of the older CORE.is_esp32 bool properties.
     Both are set here for compatibility.
-
-    config_validation also binds CORE by name at import time; patching only
-    esphome.core.CORE would leave cv.CORE pinned to whichever mock was active
-    when the component was first imported. Both are patched with the same mock.
     """
-    import esphome.config_validation as cv_module  # noqa: PLC0415 — bind cv.CORE before patching
+    # cv binds CORE at import; patch it too or it keeps the first test's mock
+    import esphome.config_validation as cv_module  # noqa: PLC0415
 
     with patch("esphome.core.CORE") as mock_core, patch.object(cv_module, "CORE", mock_core):
         # New API (2026.x): target_platform is a Platform StrEnum value.
         mock_core.target_platform = "esp32"
-        # cv.file_ & co. resolve through this; a bare MagicMock return would be
-        # coerced by open() to fd 1.
+        # A MagicMock path would make open() read fd 1
         mock_core.relative_config_path.side_effect = lambda *p: Path(*p).expanduser()
         # Legacy helpers — kept for any code still using the old booleans.
         mock_core.is_esp32 = True
@@ -340,8 +336,8 @@ class TestSslCodegen:
         """
         Execute to_code() against a real schema-validated config with all ESPHome
         codegen calls mocked out. Returns the esp32 mock so callers can inspect
-        which add_idf_sdkconfig_option() calls were made; the component variable
-        mock is kept on self.mock_var for setter assertions.
+        which add_idf_sdkconfig_option() calls were made; the variable mock is
+        on self.mock_var.
         """
         with patch("components.http_request_async.cg") as mock_cg, \
              patch("components.http_request_async.esp32") as mock_esp32:
@@ -355,15 +351,15 @@ class TestSslCodegen:
 
             return mock_esp32
 
-    def test_verify_ssl_true_requires_certificate_bundle(self):
-        """
-        verify_ssl: true must request the CA bundle via esp32.require_certificate_bundle().
+    @pytest.mark.parametrize("verify_ssl", [True, False])
+    def test_requests_http_client(self, verify_ssl):
+        """request_http_client() also requests esp_tls, which the client links even for plain http."""
+        mock_esp32 = self._run_to_code({"verify_ssl": verify_ssl})
+        mock_esp32.request_http_client.assert_called_once_with()
+        mock_esp32.include_builtin_idf_component.assert_not_called()
 
-        Since ESPHome 2026.9 the bundle is off by default and a FINAL-priority job
-        enables it (CMN variant) only when requested. Setting
-        CONFIG_MBEDTLS_CERTIFICATE_BUNDLE directly bypasses that job, which then
-        skips the CMN default and silently builds the ~51 KB larger full bundle.
-        """
+    def test_verify_ssl_true_requires_certificate_bundle(self):
+        """verify_ssl: true must request the bundle, not set its sdkconfig option directly."""
         mock_esp32 = self._run_to_code({"verify_ssl": True})
         mock_esp32.require_certificate_bundle.assert_called_once_with()
         direct = [
@@ -379,11 +375,7 @@ class TestSslCodegen:
         )
 
     def test_ca_certificate_path_embeds_pem_instead_of_bundle(self, tmp_path):
-        """
-        ca_certificate_path must embed the file's PEM verbatim and must not
-        request the CA bundle — the explicit CA replaces it, and the bundle
-        would only cost flash.
-        """
+        """ca_certificate_path embeds the PEM and does not request the bundle."""
         pem = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n"
         ca = tmp_path / "ca.pem"
         ca.write_text(pem, encoding="utf-8")

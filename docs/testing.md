@@ -25,7 +25,7 @@ The component has a hard split between testable and non-testable logic:
 - Callback dispatch: which callback fires for which status code
 - Callback ordering: response/error → complete
 - Queue overflow: on_error fires immediately, automation does not stall
-- Alive-flag guard: callbacks suppressed after stop()
+- Stop: callbacks of every in-flight request suppressed after stop()
 - `is_running()` lifecycle: true while in flight, false after complete/stop
 - `is_running()` chain propagation: true while a chained action executes
 
@@ -134,7 +134,6 @@ EXPECT_EQ(g_idf_mock.set_redirection_call_count, 2);
 | `OnErrorWhenNotConnected` | on_error fires immediately when WiFi is down |
 | `BodyTruncatedAtMaxBufferSize` | captured body capped at max_response_buffer_size |
 | `NoCaptureResponseLeavesBodyEmpty` | body stays empty when capture_response=false |
-| `AliveGuardPreventsStaleCallbacks` | callbacks suppressed after stop() clears alive_ |
 | `DurationIsReported` | duration_ms passed through to callback |
 | `CollectedResponseHeaderAccessibleInCallback` | get_response_header() round-trip |
 | `QueueFullDropsRequestWithOnError` | 9th enqueue fires on_error immediately |
@@ -143,8 +142,11 @@ EXPECT_EQ(g_idf_mock.set_redirection_call_count, 2);
 | `NullCallbacksDoNotCrashOnNetworkDown` | no crash when callbacks null + network down |
 | `ContentLengthMatchesResponseBodySize` | content_length == body.size() when captured |
 | `IsRunningFollowsRequestLifecycle` | is_running() true during flight, false after complete |
+| `IsRunningStaysTrueUntilEveryInvocationCompletes` | is_running() stays true while an overlapping invocation is in flight |
 | `IsRunningPropagatesIntoChainedActions` | is_running() true while chained action runs (mode:single) |
 | `StopClearsIsRunningAndSuppressesCallbacks` | stop_complex() clears is_running(), blocks callbacks |
+| `StopSuppressesEveryInFlightRequest` | stop drops all overlapping invocations, chain not resumed |
+| `RequestStartedAfterStopStillCompletes` | a request started after stop() fires normally |
 
 **IDF redirect loop (IdfMockHttpRequestAsyncComponent)**
 
@@ -235,26 +237,27 @@ HTTPS (TCP 443) to the internet.
 
 ### What runs
 
-All 15 tests execute sequentially. Look for `[PASS]` / `[FAIL]` per test,
+All 16 tests execute sequentially. Look for `[PASS]` / `[FAIL]` per test,
 and `=== RESULTS: N passed, M failed ===` at the end.
 
 | Test | Endpoint | What it verifies |
 |------|----------|-----------------|
-| 1/15 | `GET /slow?delay=2` | GET completes; `duration_ms ≥ 2000` |
-| 2/15 | `POST /echo` | POST body echoed back by server |
-| 3/15 | `GET /bytes?size=4096` (max=64 B) | Body capped at 64; `content_length` = 4096 |
-| 4/15 | `GET /stream?lines=5` | Chunked: `content_length == body.size()` (not 0) |
-| 5/15 | `GET /fast` | `x-server` header collected; un-requested header absent |
-| 6/15 | `GET /headers` | Custom request header echoed by server |
-| 7/15 | `DELETE /delete` | DELETE returns 200 |
-| 8/15 | `PATCH /patch` | PATCH body echoed; status 200 |
-| 9/15 | `GET /redirect?n=3` | 3 redirects followed; final status 200 |
-| 10/15 | `GET /fast` × 2 | Sequential requests: second fires only after first `on_complete` |
-| 11/15 | `GET /status?code=404` | 404 routes to `on_error`, not `on_response` |
-| 12/15 | `GET /status?code=500` | 500 routes to `on_error`, not `on_response` |
-| 13/15 | `GET /headers` → nested `POST /echo` | Nested action inside `on_response`: chain waits, outer `body` survives the round-trip |
-| 14/15 | `GET https://www.google.com/generate_204` | `verify_ssl: true` with the default common-CAs bundle validates a real public chain (204) |
-| 15/15 | `GET https://self-signed.badssl.com/` | Self-signed certificate is rejected → `on_error`. Only meaningful if 14 passed |
+| 1/16 | `GET /slow?delay=2` | GET completes; `duration_ms ≥ 2000` |
+| 2/16 | `POST /echo` | POST body echoed back by server |
+| 3/16 | `GET /bytes?size=4096` (max=64 B) | Body capped at 64; `content_length` = 4096 |
+| 4/16 | `GET /stream?lines=5` | Chunked: `content_length == body.size()` (not 0) |
+| 5/16 | `GET /fast` | `x-server` header collected; un-requested header absent |
+| 6/16 | `GET /headers` | Custom request header echoed by server |
+| 7/16 | `DELETE /delete` | DELETE returns 200 |
+| 8/16 | `PATCH /patch` | PATCH body echoed; status 200 |
+| 9/16 | `GET /redirect?n=3` | 3 redirects followed; final status 200 |
+| 10/16 | `GET /fast` × 2 | Sequential requests: second fires only after first `on_complete` |
+| 11/16 | `GET /status?code=404` | 404 routes to `on_error`, not `on_response` |
+| 12/16 | `GET /status?code=500` | 500 routes to `on_error`, not `on_response` |
+| 13/16 | `GET /headers` → nested `POST /echo` | Nested action inside `on_response`: chain waits, outer `body` survives the round-trip |
+| 14/16 | `GET https://www.google.com/generate_204` | `verify_ssl: true` with the default common-CAs bundle validates a real public chain (204) |
+| 15/16 | `GET https://self-signed.badssl.com/` | Self-signed certificate is rejected → `on_error`. Only meaningful if 14 passed |
+| 16/16 | 2 × parallel `GET /slow?delay=2`, `script.stop` | `is_running` true then false; no trigger or chain resumption after stop; a run started afterwards completes |
 
 ---
 

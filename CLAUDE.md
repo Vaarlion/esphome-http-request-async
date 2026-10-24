@@ -37,12 +37,13 @@ network connectivity check therefore lives in `enqueue_request()` so it cannot
 be bypassed by subclasses. `execute_request_()` has a secondary best-effort check
 for the case where WiFi drops between enqueue and execution.
 
-### `alive_` shared flag in the action
+### `stop_generation_` counter in the action
 
-`stop()` sets `*alive_ = false`. All three lambdas stored in `PendingRequest`
-check `*alive` before doing anything. This prevents stale callbacks from firing
-if an automation is aborted mid-flight. A new `shared_ptr<bool>` is created per
-`play_complex()` call so concurrent invocations don't interfere.
+`stop()` increments `stop_generation_`. All three lambdas stored in
+`PendingRequest` capture the value at `play_complex()` time and do nothing if it
+has changed, so a stop drops every request in flight (`mode: parallel` /
+`queued` included) while requests started after it run normally. Same pattern
+as ESPHome's `WaitUntilAction`.
 
 ### ESP-IDF only
 
@@ -87,7 +88,7 @@ http_request_async/
 │   └── esphome/
 │       ├── test_config.yaml        ← Tier 3: ESPHome compile check (no secrets, no flash)
 │       ├── test_config_tls.yaml    ← Tier 3: same config with verify_ssl: true (CA-bundle path)
-│       ├── hardware_test.yaml      ← Tier 4: self-running hardware test suite (15 tests)
+│       ├── hardware_test.yaml      ← Tier 4: self-running hardware test suite (16 tests)
 │       ├── secrets.yaml            ← gitignored; copy from secrets.yaml.example
 │       └── secrets.yaml.example   ← template (wifi, api, ota)
 │
@@ -163,7 +164,7 @@ validation, defaults, and constraint enforcement. Runs in seconds, no hardware,
 no cmake. Follows the same pattern as ESPHome's own unit tests.
 
 **Tier 2 — Native C++ tests** (`make test-native`): Tests business logic in
-isolation — callback ordering, alive-flag, queue management, error paths, and the
+isolation — callback ordering, stop handling, queue management, error paths, and the
 redirect-following loop. The real `http_request_async_idf.cpp` is compiled into
 the test build; all `esp_http_client_*` calls are intercepted by
 `idf_http_mock.cpp` whose return values are controlled per-test.
@@ -182,7 +183,7 @@ the same check to `hardware_test.yaml`.
 
 **Tier 4 — Hardware** (`make flash`): Self-running test suite in
 `tests/esphome/hardware_test.yaml`. Flash to an ESP32, watch the logs — all
-15 tests start automatically ~1 min after boot. No HA, no dashboard required.
+16 tests start automatically ~1 min after boot. No HA, no dashboard required.
 Run before tagging a release. Requires `python3 tools/test_server.py` running
 on the dev machine and reachable from the ESP32's network segment; tests 14–15
 (HTTPS valid chain / self-signed rejection) also need outbound internet on 443.
@@ -291,6 +292,11 @@ ESPHome's codebase eventually):
 - **Methods**: `lower_snake_case()`
 - **Classes**: `UpperCamelCase`
 - **Constants**: `UPPER_SNAKE_CASE`
+- **Comments: minimal.** Only a non-obvious *why*, one line where possible. Never
+  narrate what changed or when ("since 2026.9", "instead of X", "no longer") and
+  never restate the code — history belongs in git.
+- **Commit messages: minimal.** A subject line plus, if needed, a line or two
+  of *why*. No list of what changed — the diff shows that.
 - **No `#define` for constants** — use `const` or `enum class`
 - **Always `this->`** for member access
 - **`protected` not `private`** for fields that subclasses may need
@@ -305,7 +311,7 @@ ESPHome's codebase eventually):
 | File | Change requires |
 |---|---|
 | `http_request_async.h` — `enqueue_request()` | Test for the changed behavior |
-| `http_request_async.h` — `play_complex()` alive-flag logic | `AliveGuardPreventsStaleCallbacks` test updated |
+| `http_request_async.h` — `play_complex()` / `stop()` generation logic | `StopSuppressesEveryInFlightRequest` test updated |
 | `http_request_async_idf.cpp` — `execute_request_()` | An `Idf*` test in `main.cpp` |
 | `__init__.py` — any `CONFIG_SCHEMA` key | A corresponding `TestHubSchema` test |
 | `__init__.py` — any action schema key | A corresponding `TestGetActionSchema` etc. test |

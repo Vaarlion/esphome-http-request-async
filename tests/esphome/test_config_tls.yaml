@@ -1,12 +1,4 @@
-# ESPHome compile check — verify_ssl: true variant
-#
-# test_config.yaml runs with verify_ssl: false, which never compiles the CA
-# bundle path (esp32.require_certificate_bundle() → CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-# → esp_crt_bundle_attach). This overlay reuses that config unchanged and only
-# flips TLS verification on. Own device name → own build dir, so the two
-# configs don't invalidate each other's incremental build.
-#
-# Run via:  make compile   (builds both configs)
+# test_config.yaml with verify_ssl: true, to compile the CA-bundle path
 
 packages:
   base: !include test_config.yaml

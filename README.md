@@ -67,13 +67,13 @@ external_components:
   - source:
       type: git
       url: https://github.com/Vaarlion/esphome-http-request-async
-      ref: esphome-2026.9
+      ref: esphome-2026.10
     components: [http_request_async]
 ```
 
 Tags follow `esphome-YYYY.MM`. A tag is published only after `make test && make compile`
 passes against that ESPHome version and the hardware test suite passes on a real
-ESP32. If a bug is fixed after release, a patch tag is published (e.g. `esphome-2026.9.1`).
+ESP32. If a bug is fixed after release, a patch tag is published (e.g. `esphome-2026.10.1`).
 
 **Latest `main` (tracks the current ESPHome release):**
 
@@ -91,6 +91,11 @@ external_components:
 | Tag | ESPHome |
 |-----|---------|
 | `esphome-2026.5` | 2026.5.x |
+| `esphome-2026.6` | 2026.6.x |
+| `esphome-2026.7` | 2026.7.x |
+| `esphome-2026.8` | 2026.8.x |
+| `esphome-2026.9` | 2026.9.x |
+| `esphome-2026.10` | 2026.10.x |
 
 ---
 
@@ -357,10 +362,11 @@ instances with different `verify_ssl` settings and route requests accordingly.
 
 ### No request cancellation
 
-Once a request is enqueued it runs to completion or until it times out. Calling
-`stop_complex()` on the action (or aborting the parent script) suppresses the
-callbacks via the alive-flag mechanism but does not abort the underlying network
-transfer — the worker task keeps running.
+Once a request is enqueued it runs to completion or until it times out. Stopping
+the parent script (`script.stop`, `mode: restart`) suppresses the `on_response` /
+`on_error` triggers of every request it has in flight and does not resume the
+chain, but does not abort the underlying network transfer — the worker task keeps
+running.
 
 ### JSON `dict` form: string values only
 

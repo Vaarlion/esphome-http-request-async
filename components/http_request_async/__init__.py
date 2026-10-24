@@ -106,21 +106,14 @@ async def to_code(config):
     cg.add(var.set_task_count(config[CONF_TASK_COUNT]))
     cg.add(var.set_useragent(config[CONF_USERAGENT]))
 
-    # Re-enable the ESP-IDF HTTP client component (excluded by default to reduce
-    # compile time when not needed).
-    esp32.include_builtin_idf_component("esp_http_client")
+    esp32.request_http_client()
 
     if config[CONF_VERIFY_SSL]:
         if ca_cert_path := config.get(CONF_CA_CERTIFICATE_PATH):
             with open(ca_cert_path, encoding="utf-8") as f:
                 cg.add(var.set_ca_certificate(f.read()))
         else:
-            # Request the mbedTLS CA bundle (off by default since ESPHome 2026.9).
-            # The esp32 component picks the common-CAs variant (~99% of public
-            # sites) unless something calls require_full_certificate_bundle() or
-            # the user sets esp32.framework.advanced.use_full_certificate_bundle.
-            # Do not set CONFIG_MBEDTLS_CERTIFICATE_BUNDLE directly: that bypasses
-            # the reconcile job and silently builds the full bundle.
+            # Setting CONFIG_MBEDTLS_CERTIFICATE_BUNDLE directly selects the full bundle
             esp32.require_certificate_bundle()
 
     esp32.add_idf_sdkconfig_option(

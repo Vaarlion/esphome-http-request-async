@@ -104,6 +104,9 @@ struct PendingRequest {
 
 class HttpRequestAsyncComponent : public Component {
  public:
+  // User provided, not "= default": codegen's placement new would zero-fill .bss that is already zero
+  HttpRequestAsyncComponent() {}
+
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
   void setup() override;
   void loop() override;
@@ -178,8 +181,8 @@ class HttpRequestAsyncComponent : public Component {
 //   1. on_response_cb or on_error_cb (fires the YAML trigger).
 //   2. on_complete_cb (advances to the next automation step via play_next_tuple_).
 //
-// is_running() returns true while a request is in flight. ESPHome's automation
-// engine uses this to prevent re-entry when script mode is not queued.
+// num_running_ stays raised until on_complete_cb calls play_next_(), so the base
+// is_running() covers every in-flight request.
 
 template<typename... Ts>
 class HttpRequestAsyncSendAction : public Action<Ts...> {
@@ -274,23 +277,16 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
     }
 
     // ── Callbacks ────────────────────────────────────────────────────────
-    //
-    // `alive` is a shared flag between the action instance and the lambdas
-    // stored in the request. If stop() is called before the response arrives,
-    // `*alive` is set to false and the callbacks become no-ops.
-    this->is_waiting_ = true;
-    auto alive = std::make_shared<bool>(true);
-    this->alive_ = alive;
-
+    const uint32_t generation = this->stop_generation_;
     const bool capture = this->capture_response_;
     // make_tuple decays, so a reference in Ts... is stored as an owned copy —
     // the callbacks run from loop(), long after the caller's frame is gone.
     // They are `mutable` so those copies stay bindable to a reference in Ts...
     auto args_tuple = std::make_tuple(x...);
 
-    req->on_response_cb = [this, alive, args_tuple,
+    req->on_response_cb = [this, generation, args_tuple,
                            capture](std::shared_ptr<HttpContainer> container) mutable {
-      if (!*alive)
+      if (generation != this->stop_generation_)
         return;
       if (capture) {
         // Pass body by reference — the lambda runs synchronously so the copy
@@ -310,17 +306,16 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
       }
     };
 
-    req->on_error_cb = [this, alive, args_tuple]() mutable {
-      if (!*alive)
+    req->on_error_cb = [this, generation, args_tuple]() mutable {
+      if (generation != this->stop_generation_)
         return;
       std::apply([this](Ts... a) { this->error_trigger_.trigger(a...); },
                  args_tuple);
     };
 
-    req->on_complete_cb = [this, alive, args_tuple]() mutable {
-      if (!*alive)
+    req->on_complete_cb = [this, generation, args_tuple]() mutable {
+      if (generation != this->stop_generation_)
         return;
-      this->is_waiting_ = false;
       // Not play_next_tuple_(): it takes const std::tuple<Ts...> &, which is a
       // tuple OF references when Ts... has one — the decayed tuple won't convert.
       std::apply([this](Ts... a) { this->play_next_(a...); }, args_tuple);
@@ -330,28 +325,9 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
     // Returns immediately. The automation chain is resumed by on_complete_cb.
   }
 
-  // is_waiting_ tracks THIS action's in-flight state; is_running_next_() tracks
-  // whether any chained action (e.g., the step after the HTTP action in a script)
-  // is still executing. Both must be consulted so that mode:single scripts remain
-  // "running" throughout the entire chain, not just during the HTTP request itself.
-  bool is_running() override { return this->is_waiting_ || this->is_running_next_(); }
-
   void stop() override {
-    // Mark all in-flight callbacks as dead so they become no-ops when they
-    // eventually fire. We can't cancel the network request itself.
-    // NOTE: do NOT call stop_next_() here — that is the responsibility of
-    // Action::stop_complex(), which calls stop() then stop_next_().
-    if (this->alive_) {
-      *this->alive_ = false;
-    }
-    this->is_waiting_ = false;
-    // num_running_ is reset to 0 by the base class stop_complex() immediately
-    // after calling stop(). Resetting it here too makes stop() safe for callers
-    // (e.g. unit tests) that invoke stop() directly rather than stop_complex().
-    // play_next_tuple_() checks num_running_ > 0 before advancing the chain,
-    // so an alive-guard-suppressed on_complete_cb can no longer decrement it
-    // below zero via a double-call to play_next_().
-    this->num_running_ = 0;
+    // The transfers themselves cannot be cancelled
+    this->stop_generation_++;
   }
 
  protected:
@@ -371,8 +347,8 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
   Trigger<std::shared_ptr<HttpContainer>, Ts...> response_trigger_no_body_;
   Trigger<Ts...> error_trigger_;
 
-  bool is_waiting_{false};
-  std::shared_ptr<bool> alive_{std::make_shared<bool>(false)};
+  // Bumped by stop() so callbacks of requests started before it are dropped
+  uint32_t stop_generation_{0};
 };
 
 }  // namespace http_request_async
