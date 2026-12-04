@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -85,6 +86,19 @@ struct PendingRequest {
   std::vector<std::string> lower_case_collect_headers;
   bool capture_response{false};
   size_t max_response_buffer_size{1024};
+  // 0: the component's timeout
+  uint32_t timeout_ms{0};
+  // The action's stop counter and its value when the request was made; read by the worker
+  const std::atomic<uint32_t> *stop_generation{nullptr};
+  uint32_t generation{0};
+
+  // The component's shutdown counter when the request was queued
+  uint32_t shutdown_generation{0};
+
+  bool is_stopped() const {
+    return this->stop_generation != nullptr &&
+           this->stop_generation->load(std::memory_order_relaxed) != this->generation;
+  }
 
   // ── Result filled by the worker task ─────────────────────────────────────
   std::shared_ptr<HttpContainer> container;
@@ -98,6 +112,8 @@ struct PendingRequest {
   /// Resumes the automation chain (the step after the HTTP action).
   /// Called after on_response_cb / on_error_cb.
   std::function<void()> on_complete_cb;
+  /// Stops the action when a reboot drops the request, so a script waiting on it can run again.
+  std::function<void()> on_abandon_cb;
 };
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -111,6 +127,8 @@ class HttpRequestAsyncComponent : public Component {
   void setup() override;
   void loop() override;
   void dump_config() override;
+  void on_safe_shutdown() override;
+  void on_shutdown() override;
 
   // ── Config setters (called from generated code) ────────────────────────
   void set_timeout(uint32_t ms) { this->timeout_ms_ = ms; }
@@ -155,6 +173,20 @@ class HttpRequestAsyncComponent : public Component {
 
   static constexpr uint8_t QUEUE_DEPTH = 8;
 
+  /// Bumped when a reboot starts; the requests queued before it are dropped
+  std::atomic<uint32_t> shutdown_generation_{0};
+  /// Requests queued and not yet back through loop(), dropped ones excluded. Main loop task only.
+  uint32_t outstanding_{0};
+  bool shutting_down_{false};
+
+  bool is_dropped_(const PendingRequest *req) const {
+    return req->shutdown_generation != this->shutdown_generation_.load(std::memory_order_relaxed);
+  }
+  /// Runs loop() until every request is back: nothing else calls it once a reboot has started
+  void drain_();
+  /// Lets the worker run while drain_() waits
+  virtual void wait_for_worker_();
+
   static void worker_task_fn(void *param);
 
   /// Blocking — runs on the worker task. Performs the HTTP request and
@@ -192,6 +224,7 @@ template<typename... Ts> class HttpRequestAsyncSendAction : public Action<Ts...>
   TEMPLATABLE_VALUE(std::string, url)
   TEMPLATABLE_VALUE(const char *, method)
   TEMPLATABLE_VALUE(std::string, body)
+  TEMPLATABLE_VALUE(uint32_t, timeout)
 
   void set_capture_response(bool v) { this->capture_response_ = v; }
   void set_max_response_buffer_size(size_t v) { this->max_response_buffer_size_ = v; }
@@ -244,6 +277,8 @@ template<typename... Ts> class HttpRequestAsyncSendAction : public Action<Ts...>
     req->method = std::string(this->method_.value(x...));
     req->capture_response = this->capture_response_;
     req->max_response_buffer_size = this->max_response_buffer_size_;
+    if (this->timeout_.has_value())
+      req->timeout_ms = this->timeout_.value(x...);
     req->lower_case_collect_headers = this->lower_case_collect_headers_;
 
     // Request headers
@@ -269,6 +304,8 @@ template<typename... Ts> class HttpRequestAsyncSendAction : public Action<Ts...>
 
     // ── Callbacks ────────────────────────────────────────────────────────
     const uint32_t generation = this->stop_generation_;
+    req->stop_generation = &this->stop_generation_;
+    req->generation = generation;
     const bool capture = this->capture_response_;
     // make_tuple decays, so a reference in Ts... is stored as an owned copy —
     // the callbacks run from loop(), long after the caller's frame is gone.
@@ -296,6 +333,11 @@ template<typename... Ts> class HttpRequestAsyncSendAction : public Action<Ts...>
       std::apply([this](Ts... a) { this->error_trigger_.trigger(a...); }, args_tuple);
     };
 
+    req->on_abandon_cb = [this, generation]() {
+      if (generation == this->stop_generation_)
+        this->stop_complex();
+    };
+
     req->on_complete_cb = [this, generation, args_tuple]() mutable {
       if (generation != this->stop_generation_)
         return;
@@ -308,10 +350,7 @@ template<typename... Ts> class HttpRequestAsyncSendAction : public Action<Ts...>
     // Returns immediately. The automation chain is resumed by on_complete_cb.
   }
 
-  void stop() override {
-    // The transfers themselves cannot be cancelled
-    this->stop_generation_++;
-  }
+  void stop() override { this->stop_generation_++; }
 
  protected:
   HttpRequestAsyncComponent *parent_;
@@ -329,7 +368,7 @@ template<typename... Ts> class HttpRequestAsyncSendAction : public Action<Ts...>
   Trigger<Ts...> error_trigger_;
 
   // Bumped by stop() so callbacks of requests started before it are dropped
-  uint32_t stop_generation_{0};
+  std::atomic<uint32_t> stop_generation_{0};
 };
 
 }  // namespace http_request_async

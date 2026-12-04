@@ -34,6 +34,8 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *cf
   s_event_handler   = cfg->event_handler;
   s_event_user_data = cfg->user_data;
   s_body_read_pos   = 0;
+  g_idf_mock.last_init_cert_pem   = cfg->cert_pem;
+  g_idf_mock.last_init_timeout_ms = cfg->timeout_ms;
   return reinterpret_cast<esp_http_client_handle_t>(0x42);  // non-null sentinel
 }
 
@@ -64,6 +66,8 @@ int esp_http_client_write(esp_http_client_handle_t /*client*/, const char * /*bu
 
 int64_t esp_http_client_fetch_headers(esp_http_client_handle_t /*client*/) {
   g_idf_mock.fetch_headers_call_count++;
+  if (g_idf_mock.on_fetch_headers)
+    g_idf_mock.on_fetch_headers();
 
   // Fire the configured response headers via the event handler.
   // The component clears container->response_headers_ before each redirect hop,
@@ -112,6 +116,9 @@ int esp_http_client_set_header(esp_http_client_handle_t /*client*/, const char *
 }
 
 int esp_http_client_read(esp_http_client_handle_t /*client*/, char *buffer, int len) {
+  g_idf_mock.read_call_count++;
+  if (g_idf_mock.on_read)
+    g_idf_mock.on_read();
   const std::string &body      = g_idf_mock.response_body;
   const int          remaining = static_cast<int>(body.size()) - s_body_read_pos;
   if (remaining <= 0)

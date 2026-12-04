@@ -60,6 +60,12 @@ class MockHttpRequestAsyncComponent : public HttpRequestAsyncComponent {
     }
   }
 
+ protected:
+  // No worker thread here: the shutdown drain runs it inline
+  void wait_for_worker_() override { this->pump_worker(); }
+
+ public:
+
   /// Drain response_queue_ and fire callbacks (equivalent to loop()).
   void pump_responses() { this->loop(); }
 
@@ -788,9 +794,237 @@ class IdfMockHttpRequestAsyncComponent : public HttpRequestAsyncComponent {
     }
   }
 
+ protected:
+  // No worker thread here: the shutdown drain runs it inline
+  void wait_for_worker_() override { this->pump_worker(); }
+
+ public:
+
   void pump_responses() { this->loop(); }
   void tick() { pump_worker(); pump_responses(); }
 };
+
+// ── The https scheme is matched case-insensitively ──────────────────────────
+//
+// esp_http_client accepts "HTTPS://" and speaks TLS; without the CA attached the
+// handshake then fails certificate verification.
+
+TEST(HttpRequestAsync, IdfUpperCaseHttpsSchemeGetsCaCertificate) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  comp.set_ca_certificate("PEM");
+
+  comp.enqueue_request(make_request("HTTPS://example.com/"));
+  comp.tick();
+
+  ASSERT_NE(g_idf_mock.last_init_cert_pem, nullptr);
+  EXPECT_STREQ(g_idf_mock.last_init_cert_pem, "PEM");
+}
+
+TEST(HttpRequestAsync, IdfHttpsInQueryDoesNotMakeUrlSecure) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  comp.set_ca_certificate("PEM");
+
+  comp.enqueue_request(make_request("http://example.com/?next=https://other/"));
+  comp.tick();
+
+  EXPECT_EQ(g_idf_mock.last_init_cert_pem, nullptr);
+}
+
+// ── Per-request timeout ──────────────────────────────────────────────────────
+
+TEST(HttpRequestAsync, IdfActionTimeoutOverridesComponentTimeout) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+  action.set_timeout(TemplatableValue<uint32_t>(1234));
+
+  action.play_complex();
+  comp.tick();
+
+  EXPECT_EQ(g_idf_mock.last_init_timeout_ms, 1234);
+}
+
+TEST(HttpRequestAsync, IdfComponentTimeoutUsedWithoutActionTimeout) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+
+  action.play_complex();
+  comp.tick();
+
+  EXPECT_EQ(g_idf_mock.last_init_timeout_ms, 4500);
+}
+
+// ── script.stop cancels the transfer, not only the triggers ─────────────────
+
+TEST(HttpRequestAsync, IdfRequestStoppedWhileQueuedIsNeverSent) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+
+  action.play_complex();
+  action.stop_complex();
+  comp.tick();
+
+  EXPECT_EQ(g_idf_mock.open_call_count, 0);
+  EXPECT_FALSE(action.is_running());
+}
+
+TEST(HttpRequestAsync, IdfStopBetweenRedirectHopsAbortsTheChain) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({302, 302, 302, 200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  comp.set_redirect_limit(5);
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com/redirect?n=3"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+  g_idf_mock.on_fetch_headers = [&action]() { action.stop_complex(); };
+
+  action.play_complex();
+  comp.tick();
+
+  EXPECT_EQ(g_idf_mock.open_call_count, 1);
+  EXPECT_EQ(g_idf_mock.close_call_count, 1);
+  EXPECT_FALSE(action.is_running());
+}
+
+TEST(HttpRequestAsync, IdfStopDuringBodyReadStopsReading) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+  g_idf_mock.response_body = std::string(4096, 'x');
+  g_idf_mock.hdr_len = 4096;
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com/bytes"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+  action.set_capture_response(true);
+  action.set_max_response_buffer_size(8192);
+  g_idf_mock.on_read = [&action]() { action.stop_complex(); };
+
+  action.play_complex();
+  comp.tick();
+
+  EXPECT_EQ(g_idf_mock.read_call_count, 1);
+  EXPECT_EQ(g_idf_mock.close_call_count, 1);
+  EXPECT_FALSE(action.is_running());
+}
+
+TEST(HttpRequestAsync, IdfRequestAfterStopIsSentNormally) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200, 200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+  bool response_called = false;
+  action.get_response_trigger_no_body()->add_callback(
+      [&response_called](std::shared_ptr<HttpContainer>) { response_called = true; });
+
+  action.play_complex();
+  action.stop_complex();
+  action.play_complex();
+  comp.tick();
+
+  EXPECT_EQ(g_idf_mock.open_call_count, 1);
+  EXPECT_TRUE(response_called);
+  EXPECT_FALSE(action.is_running());
+}
+
+// ── Shutdown ─────────────────────────────────────────────────────────────────
+//
+// loop() no longer runs once a reboot starts, so requests made from on_shutdown
+// must complete inside the call that makes them.
+
+TEST(HttpRequestAsync, IdfRequestMadeDuringShutdownCompletesAtOnce) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com/offline"));
+  action.set_method(TemplatableValue<const char *>("POST"));
+  int status = 0;
+  action.get_response_trigger_no_body()->add_callback(
+      [&status](std::shared_ptr<HttpContainer> c) { status = c->status_code; });
+
+  comp.on_safe_shutdown();
+  comp.on_shutdown();
+  action.play_complex();
+
+  EXPECT_EQ(status, 200);
+  EXPECT_FALSE(action.is_running());
+}
+
+TEST(HttpRequestAsync, IdfSafeShutdownDropsEarlierRequests) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> before(&comp);
+  before.set_url(TemplatableValue<std::string>("http://example.com/before"));
+  before.set_method(TemplatableValue<const char *>("GET"));
+  bool before_fired = false;
+  before.get_response_trigger_no_body()->add_callback(
+      [&before_fired](std::shared_ptr<HttpContainer>) { before_fired = true; });
+  before.get_error_trigger()->add_callback([&before_fired]() { before_fired = true; });
+
+  HttpRequestAsyncSendAction<> during(&comp);
+  during.set_url(TemplatableValue<std::string>("http://example.com/during"));
+  during.set_method(TemplatableValue<const char *>("GET"));
+  bool during_fired = false;
+  during.get_response_trigger_no_body()->add_callback(
+      [&during_fired](std::shared_ptr<HttpContainer>) { during_fired = true; });
+
+  before.play_complex();
+  comp.on_safe_shutdown();
+  comp.on_shutdown();
+  during.play_complex();
+
+  EXPECT_EQ(g_idf_mock.open_call_count, 1);
+  EXPECT_FALSE(before_fired);
+  EXPECT_FALSE(before.is_running());
+  EXPECT_TRUE(during_fired);
+}
+
+TEST(HttpRequestAsync, IdfForcedRebootFinishesOutstandingRequests) {
+  g_idf_mock.reset();
+  g_idf_mock.push_statuses({200});
+
+  IdfMockHttpRequestAsyncComponent comp;
+  HttpRequestAsyncSendAction<> action(&comp);
+  action.set_url(TemplatableValue<std::string>("http://example.com"));
+  action.set_method(TemplatableValue<const char *>("GET"));
+  bool fired = false;
+  action.get_response_trigger_no_body()->add_callback([&fired](std::shared_ptr<HttpContainer>) { fired = true; });
+
+  action.play_complex();
+  // App::reboot() calls only on_shutdown()
+  comp.on_shutdown();
+
+  EXPECT_TRUE(fired);
+  EXPECT_FALSE(action.is_running());
+}
 
 // ── 302×3 chain resolves to the final 200 ────────────────────────────────────
 //

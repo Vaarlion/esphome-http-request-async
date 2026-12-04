@@ -142,6 +142,8 @@ class Component {
   virtual void loop() {}
   virtual void dump_config() {}
   virtual float get_setup_priority() const { return 0.0f; }
+  virtual void on_safe_shutdown() {}
+  virtual void on_shutdown() {}
   void mark_failed() { failed_ = true; }
   bool is_failed() const { return failed_; }
 
@@ -303,6 +305,13 @@ inline std::string build_json(std::function<void(JsonObject)> builder) {
 }  // namespace json
 
 // ── Network connectivity flag ─────────────────────────────────────────────────
+
+struct Application {
+  void feed_wdt() {}
+};
+inline Application App;
+
+inline void delay(uint32_t /*ms*/) {}
 
 namespace network {
 inline bool g_is_connected = true;

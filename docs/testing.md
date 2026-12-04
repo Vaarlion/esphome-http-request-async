@@ -188,6 +188,7 @@ Two configs are built:
 |--------|---------|
 | `tests/esphome/test_config.yaml` | All three actions, both JSON body forms, both trigger combinations, script parameters of multiple types, `collect_headers`, `request_headers`. `verify_ssl: false`. |
 | `tests/esphome/test_config_tls.yaml` | Overlay on the above with `verify_ssl: true` — compiles the CA-bundle path (`esp_crt_bundle_attach`), which the first config never reaches. |
+| `tests/esphome/test_config_multi.yaml` | Two hubs, one with `verify_ssl: false`, in one build — `MULTI_CONF` and the global insecure-TLS flags next to the CA bundle. |
 
 Takes 2–5 minutes per config on a cold build.
 
@@ -269,5 +270,5 @@ and `=== RESULTS: N passed, M failed ===` at the end.
 | Modified `http_request_async.h` | `make test-native` |
 | Modified `http_request_async_idf.cpp` | `make test-native && make compile` |
 | Added a new YAML key end-to-end | `make test && make compile` |
-| Before committing | `make test && make compile` |
+| Before committing | `make lint && make test && make compile` |
 | Before tagging a release | All of the above + Tier 4 hardware |

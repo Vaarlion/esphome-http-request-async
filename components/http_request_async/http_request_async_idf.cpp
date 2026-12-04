@@ -14,6 +14,7 @@
 
 #include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome {
@@ -97,6 +98,13 @@ void HttpRequestAsyncComponent::loop() {
 
   // Drain completed requests — fire their callbacks from the main loop task.
   while (xQueueReceive(this->response_queue_, &req, 0) == pdTRUE) {
+    if (this->is_dropped_(req)) {
+      if (req->on_abandon_cb)
+        req->on_abandon_cb();
+      delete req;  // NOLINT(cppcoreguidelines-owning-memory)
+      continue;
+    }
+    this->outstanding_--;
     if (req->container != nullptr && req->container->success) {
       if (req->on_response_cb) {
         req->on_response_cb(req->container);
@@ -112,6 +120,38 @@ void HttpRequestAsyncComponent::loop() {
     }
     delete req;  // NOLINT(cppcoreguidelines-owning-memory)
   }
+}
+
+void HttpRequestAsyncComponent::on_safe_shutdown() {
+  // Called before any on_shutdown(): the requests made so far would only hold up the reboot.
+  // Those that on_shutdown automations make are still sent.
+  this->shutting_down_ = true;
+  this->shutdown_generation_++;
+  if (this->outstanding_ != 0) {
+    ESP_LOGW(TAG, "Shutting down; %" PRIu32 " requests dropped", this->outstanding_);
+  }
+  this->outstanding_ = 0;
+}
+
+void HttpRequestAsyncComponent::on_shutdown() {
+  // A forced reboot calls only this, so it finishes the requests made before it too
+  this->shutting_down_ = true;
+  this->drain_();
+}
+
+void HttpRequestAsyncComponent::drain_() {
+  if (this->is_failed())
+    return;
+  while (this->outstanding_ != 0) {
+    this->loop();
+    if (this->outstanding_ != 0)
+      this->wait_for_worker_();
+  }
+}
+
+void HttpRequestAsyncComponent::wait_for_worker_() {
+  App.feed_wdt();
+  delay(1);
 }
 
 void HttpRequestAsyncComponent::dump_config() {
@@ -144,6 +184,7 @@ void HttpRequestAsyncComponent::enqueue_request(PendingRequest *req) {
     delete req;  // NOLINT
     return;
   }
+  req->shutdown_generation = this->shutdown_generation_.load(std::memory_order_relaxed);
   // Non-blocking send: if the queue is full the request is dropped.
   if (xQueueSend(this->request_queue_, &req, 0) != pdTRUE) {
     ESP_LOGW(TAG,
@@ -157,7 +198,12 @@ void HttpRequestAsyncComponent::enqueue_request(PendingRequest *req) {
       req->on_complete_cb();
     }
     delete req;  // NOLINT
+    return;
   }
+  this->outstanding_++;
+  // loop() no longer runs once a reboot has started
+  if (this->shutting_down_)
+    this->drain_();
 }
 
 // ── Worker task ───────────────────────────────────────────────────────────────
@@ -182,19 +228,34 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
   req->container = container;
 
   const uint64_t start_us = esp_timer_get_time();
-
-  // Secondary connectivity guard: the connection may have dropped between
-  // enqueue_request() and now (e.g. WiFi reassociation). enqueue_request()
-  // already checked; this is just a best-effort defensive check.
-  if (!network::is_connected()) {
-    ESP_LOGW(TAG, "Network lost before request started: %s", req->url.c_str());
-    container->success = false;
+  esp_http_client_handle_t client = nullptr;
+  bool open = false;
+  // Every exit releases the client and hands the request back to loop(), which always runs on_complete_cb
+  auto finish = [&]() {
+    if (client != nullptr) {
+      if (open)
+        esp_http_client_close(client);
+      esp_http_client_cleanup(client);
+    }
     container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
     xQueueSend(this->response_queue_, &req, portMAX_DELAY);
-    return;
+  };
+  auto stopped = [&]() {
+    if (!req->is_stopped() && !this->is_dropped_(req))
+      return false;
+    ESP_LOGD(TAG, "Request to %s stopped", req->url.c_str());
+    return true;
+  };
+
+  if (stopped())
+    return finish();
+
+  // The connection may have dropped since enqueue_request() checked
+  if (!network::is_connected()) {
+    ESP_LOGW(TAG, "Network lost before request started: %s", req->url.c_str());
+    return finish();
   }
 
-  // ── Map method string to ESP-IDF enum ─────────────────────────────────
   esp_http_client_method_t idf_method = HTTP_METHOD_GET;
   if (req->method == "POST") {
     idf_method = HTTP_METHOD_POST;
@@ -206,16 +267,13 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
     idf_method = HTTP_METHOD_PATCH;
   }
 
-  // ── Build ESP-IDF client config ────────────────────────────────────────
   EventHandlerCtx ctx{req, container.get()};
 
   esp_http_client_config_t cfg = {};
   cfg.url = req->url.c_str();
   cfg.method = idf_method;
-  cfg.timeout_ms = static_cast<int>(this->timeout_ms_);
-  // Redirects are handled manually in the loop below — the streaming API
-  // (open/fetch_headers/read) does NOT auto-follow redirects regardless of
-  // disable_auto_redirect; that flag only affects esp_http_client_perform().
+  cfg.timeout_ms = static_cast<int>(req->timeout_ms != 0 ? req->timeout_ms : this->timeout_ms_);
+  // The streaming API (open/fetch_headers/read) never follows redirects; the loop below does
   cfg.disable_auto_redirect = true;
   cfg.user_agent = this->useragent_.c_str();
   cfg.buffer_size = this->buffer_size_rx_;
@@ -224,138 +282,82 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
   cfg.event_handler = http_event_handler;
   cfg.user_data = &ctx;
 
-  const bool is_https = req->url.rfind("https:", 0) == 0;
-  if (is_https) {
+  if (strncasecmp(req->url.c_str(), "https:", 6) == 0) {
     if (!this->ca_certificate_.empty()) {
-      // Explicit PEM provided — use it regardless of verify_ssl.
       cfg.cert_pem = this->ca_certificate_.c_str();
     } else if (this->verify_ssl_) {
-      // Verify against the bundled Mozilla CA store.
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
       cfg.crt_bundle_attach = esp_crt_bundle_attach;
 #endif
     }
-    // verify_ssl: false — leave cert fields empty. TLS verification is
-    // disabled globally via CONFIG_ESP_TLS_INSECURE and
-    // CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY set in to_code(). Attaching
-    // the CA bundle here would contradict that intent and re-enable chain
-    // verification at the mbedTLS layer even when the user expects none.
+    // verify_ssl: false attaches nothing: the bundle would re-enable the chain check that the
+    // CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY set in to_code() turns off
   }
 
-  // ── Open connection ────────────────────────────────────────────────────
-  esp_http_client_handle_t client = esp_http_client_init(&cfg);
+  client = esp_http_client_init(&cfg);
   if (client == nullptr) {
     ESP_LOGE(TAG, "esp_http_client_init() failed for %s", req->url.c_str());
-    container->success = false;
-    container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
-    xQueueSend(this->response_queue_, &req, portMAX_DELAY);
-    return;
+    return finish();
   }
 
-  // ── Set request headers ────────────────────────────────────────────────
   for (const auto &hdr : req->request_headers) {
     esp_http_client_set_header(client, hdr.name.c_str(), hdr.value.c_str());
   }
 
-  // ── Request + redirect-following loop ─────────────────────────────────
-  // esp_http_client_open() / fetch_headers() / read() never auto-follow
-  // redirects — that only works with esp_http_client_perform(). We drive
-  // the redirect chain here so we can keep the streaming read API for the
-  // final response body.
-  //
-  // Per RFC 9110 §15.4:
-  //   301 / 302 / 303 → switch to GET, discard body
-  //   307 / 308       → preserve method and body
-  //
-  // esp_http_client_set_redirection() reads the Location header, updates the
-  // client URL (handling relative URLs correctly), and switches the method to
-  // GET. For 307/308 we restore the current method afterwards.
-  esp_err_t err = ESP_OK;
+  // RFC 9110 §15.4: 301/302/303 switch to GET without a body, 307/308 keep both.
+  // esp_http_client_set_redirection() resolves Location (relative too) and always switches to GET.
   int64_t hdr_len = -1;
   int redirect_count = 0;
   int current_body_len = static_cast<int>(req->body.size());
   esp_http_client_method_t current_method = idf_method;
 
   while (true) {
-    err = esp_http_client_open(client, current_body_len);
+    const esp_err_t err = esp_http_client_open(client, current_body_len);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "esp_http_client_open() failed: %s", esp_err_to_name(err));
-      esp_http_client_cleanup(client);
-      container->success = false;
-      container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
-      xQueueSend(this->response_queue_, &req, portMAX_DELAY);
-      return;
+      return finish();
     }
+    open = true;
 
-    if (current_body_len > 0) {
-      int remaining = current_body_len;
-      int offset = 0;
-      while (remaining > 0) {
-        const int written = esp_http_client_write(client, req->body.c_str() + offset, remaining);
-        // written == 0 is treated as an error: the IDF HTTP client is blocking,
-        // so returning 0 bytes written with remaining > 0 is a stall condition
-        // (closed connection, internal error, etc.). Looping on 0 would hang
-        // forever — bail out the same way we do for negative return values.
-        if (written <= 0) {
-          err = ESP_FAIL;
-          break;
-        }
-        offset += written;
-        remaining -= written;
+    for (int offset = 0; offset < current_body_len;) {
+      const int written = esp_http_client_write(client, req->body.c_str() + offset, current_body_len - offset);
+      // The client is blocking, so 0 bytes written is a stall, not a retry
+      if (written <= 0) {
+        ESP_LOGE(TAG, "Failed to write request body to %s", req->url.c_str());
+        return finish();
       }
-    }
-
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Failed to write request body: %s", esp_err_to_name(err));
-      esp_http_client_close(client);
-      esp_http_client_cleanup(client);
-      container->success = false;
-      container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
-      xQueueSend(this->response_queue_, &req, portMAX_DELAY);
-      return;
+      offset += written;
     }
 
     hdr_len = esp_http_client_fetch_headers(client);
     container->status_code = esp_http_client_get_status_code(client);
 
-    // status_code <= 0 means we never received an HTTP response:
-    // the socket timed out, DNS failed, TLS handshake failed, connection was
-    // reset, or the server hung up. hdr_len can be -1 for both "chunked
-    // response" (success) and "transport error", so status_code is the
-    // reliable discriminator.
+    // No HTTP response at all (timeout, DNS, TLS, reset); hdr_len is -1 for chunked bodies too
     if (container->status_code <= 0) {
       ESP_LOGW(TAG, "HTTP transport error (status=%d) for %s", container->status_code, req->url.c_str());
-      esp_http_client_close(client);
-      esp_http_client_cleanup(client);
-      container->success = false;
-      container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
-      xQueueSend(this->response_queue_, &req, portMAX_DELAY);
-      return;
+      return finish();
     }
+    if (stopped())
+      return finish();
 
-    // Follow redirect?
     if (this->follow_redirects_ && container->status_code >= 300 && container->status_code < 400 &&
         redirect_count < static_cast<int>(this->redirect_limit_)) {
-      // Only expose headers from the final response to on_response callbacks.
+      // on_response only sees the final response's headers
       container->response_headers_.clear();
 
       const esp_err_t redir_err = esp_http_client_set_redirection(client);
-
       if (container->status_code == 307 || container->status_code == 308) {
-        // set_redirection() always switches to GET; restore the method that
-        // was in use for this leg so method+body are preserved per RFC 9110.
         esp_http_client_set_method(client, current_method);
       } else {
-        // 301 / 302 / 303: accept the GET switch, discard the body.
         current_method = HTTP_METHOD_GET;
         current_body_len = 0;
       }
 
       esp_http_client_close(client);
+      open = false;
       redirect_count++;
 
       if (redir_err != ESP_OK) {
-        // No Location header (or malformed) — treat this response as final.
         ESP_LOGW(TAG, "Redirect hop %d: no Location header in %d response — stopping", redirect_count,
                  container->status_code);
         break;
@@ -373,60 +375,41 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
     break;
   }
 
-  // hdr_len is -1 for chunked responses (no Content-Length), >= 0 for known sizes.
   container->content_length = hdr_len >= 0 ? static_cast<size_t>(hdr_len) : 0;
 
-  // ── Read response body (if requested) ─────────────────────────────────
   // esp_http_client_read() decodes chunked bodies itself, so is_chunked_response() must not gate this
   if (req->capture_response) {
     char buf[256];
     int read_len = 0;
     while ((read_len = esp_http_client_read(client, buf, sizeof(buf))) > 0) {
+      if (stopped())
+        return finish();
       const size_t already = container->body.size();
+      // Stop at the cap rather than spend the timeout draining data that is discarded
       if (already >= req->max_response_buffer_size) {
-        // Cap was hit exactly on the previous iteration's boundary.
-        // Log once and stop reading — no point burning the timeout draining data
-        // that will be discarded.
         ESP_LOGW(TAG, "Response body truncated at %zu bytes (max_response_buffer_size)", req->max_response_buffer_size);
         break;
       }
       const size_t to_copy = std::min(static_cast<size_t>(read_len), req->max_response_buffer_size - already);
       container->body.append(buf, to_copy);
       if (to_copy < static_cast<size_t>(read_len)) {
-        // This chunk straddled the cap boundary — last bytes we accept.
         ESP_LOGW(TAG, "Response body truncated at %zu bytes (max_response_buffer_size)", req->max_response_buffer_size);
         break;
       }
     }
   }
 
-  // For chunked transfer encoding, esp_http_client_fetch_headers() returns -1
-  // (no Content-Length header), so content_length was set to 0 above. After
-  // reading the body, update it to the actual byte count so callers get a
-  // consistent value regardless of whether the server used Content-Length or
-  // chunked encoding. If capture_response was false, content_length stays 0
-  // (we have no byte count to report).
+  // Chunked responses have no Content-Length; report the bytes read instead
   if (req->capture_response && container->content_length == 0 && !container->body.empty()) {
     container->content_length = container->body.size();
   }
 
-  container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
-  // 2xx / 3xx → success (on_response fires)
-  // 4xx / 5xx → failure (on_error fires)
-  // Transport failure is handled by the early-return paths above (success stays false).
+  // 4xx / 5xx go to on_error
   container->success = (container->status_code >= 200 && container->status_code < 400);
 
   ESP_LOGD(TAG, "%s %s → %d (%" PRIu32 " ms, %zu bytes)", req->method.c_str(), req->url.c_str(), container->status_code,
-           container->duration_ms, container->body.size());
-
-  esp_http_client_close(client);
-  esp_http_client_cleanup(client);
-
-  // Hand the completed request to the main loop task.
-  // portMAX_DELAY: the worker blocks until loop() drains at least one slot.
-  // This guarantees on_complete_cb always fires — automation never permanently stalls,
-  // even when the main loop is temporarily busy and the response queue fills up.
-  xQueueSend(this->response_queue_, &req, portMAX_DELAY);
+           static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL), container->body.size());
+  finish();
 }
 
 }  // namespace http_request_async

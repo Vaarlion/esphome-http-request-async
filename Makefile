@@ -27,7 +27,7 @@ NATIVE_BUILD   := tests/native/build
 ESPHOME_BUILD  := tests/esphome/.esphome
 NATIVE_RUNNER  := $(NATIVE_BUILD)/test_runner
 NATIVE_CMAKE   := tests/native
-ESPHOME_CONFIGS := tests/esphome/test_config.yaml tests/esphome/test_config_tls.yaml
+ESPHOME_CONFIGS := tests/esphome/test_config.yaml tests/esphome/test_config_tls.yaml tests/esphome/test_config_multi.yaml
 ESPHOME_OBJ_DIR = $(ESPHOME_BUILD)/build/*/build/esp-idf/src/CMakeFiles/__idf_src.dir
 # YAML: lambda warnings are reported against the config file (#line)
 WARNING_SCOPE   := components/http_request_async/|src/main\.cpp:|[^/ ]+\.yaml:

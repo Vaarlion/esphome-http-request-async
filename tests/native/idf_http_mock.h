@@ -16,6 +16,7 @@
  *     (the mock resets the read position on each open()).
  */
 
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <queue>
@@ -51,8 +52,16 @@ struct IdfHttpMockState {
   int  set_redirection_call_count{0};
   int  set_method_call_count{0};
   int  write_call_count{0};
+  int  read_call_count{0};
+
+  // ── Hooks ─────────────────────────────────────────────────────────────────
+  /// Run inside fetch_headers() / read(), standing in for the main loop acting while the worker waits.
+  std::function<void()> on_fetch_headers;
+  std::function<void()> on_read;
   esp_http_client_method_t last_set_method{HTTP_METHOD_GET};
   int  last_open_write_len{0}; ///< write_len arg passed to the most recent open().
+  const char *last_init_cert_pem{nullptr}; ///< cert_pem passed to the most recent init().
+  int  last_init_timeout_ms{0};          ///< timeout_ms passed to the most recent init().
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -71,8 +80,13 @@ struct IdfHttpMockState {
     set_redirection_call_count = 0;
     set_method_call_count = 0;
     write_call_count = 0;
+    read_call_count = 0;
+    on_fetch_headers = nullptr;
+    on_read = nullptr;
     last_set_method = HTTP_METHOD_GET;
     last_open_write_len = 0;
+    last_init_cert_pem = nullptr;
+    last_init_timeout_ms = 0;
   }
 
   void push_statuses(std::initializer_list<int> codes) {

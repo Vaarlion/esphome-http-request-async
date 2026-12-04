@@ -95,6 +95,10 @@ class TestHubSchema:
         result = schema({})
         assert result is not None
 
+    def test_several_hubs_allowed(self):
+        """Several hubs, e.g. one with verify_ssl: false next to a verifying one."""
+        assert _component().MULTI_CONF is True
+
     def test_default_timeout(self):
         schema = _get_schema()
         result = schema({})
@@ -246,6 +250,33 @@ class TestGetActionSchema:
         schemas = _get_action_schemas()
         result = schemas["get"]({"url": "http://example.com", "capture_response": True})
         assert result["capture_response"] is True
+
+    def test_timeout_absent_by_default(self):
+        schemas = _get_action_schemas()
+        for name in ("get", "post"):
+            assert "timeout" not in schemas[name]({"url": "http://example.com"})
+        assert "timeout" not in schemas["send"](
+            {"url": "http://example.com", "method": "PUT"}
+        )
+
+    def test_timeout_accepted(self):
+        from esphome.core import TimePeriod
+
+        schemas = _get_action_schemas()
+        for name in ("get", "post"):
+            result = schemas[name]({"url": "http://example.com", "timeout": "1500ms"})
+            assert result["timeout"] == TimePeriod(milliseconds=1500)
+        result = schemas["send"](
+            {"url": "http://example.com", "method": "PUT", "timeout": "2s"}
+        )
+        assert result["timeout"] == TimePeriod(seconds=2)
+
+    def test_timeout_negative_rejected(self):
+        import esphome.config_validation as cv
+
+        schemas = _get_action_schemas()
+        with pytest.raises(cv.Invalid):
+            schemas["get"]({"url": "http://example.com", "timeout": "-1s"})
 
     def test_request_headers_accepted(self):
         schemas = _get_action_schemas()
@@ -404,12 +435,6 @@ class TestSslCodegen:
         assert not direct, (
             f"bundle sdkconfig must be left to the esp32 component; found: {direct}"
         )
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_INSECURE", False
-        )
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", False
-        )
 
     def test_ca_certificate_path_embeds_pem_instead_of_bundle(self, tmp_path):
         """ca_certificate_path embeds the PEM and does not request the bundle."""
@@ -449,22 +474,25 @@ class TestSslCodegen:
             f"found calls: {mock_esp32.add_idf_sdkconfig_option.call_args_list}"
         )
 
-    def test_verify_ssl_false_sets_insecure_flags(self):
-        """verify_ssl: false must set both ESP-IDF insecure options."""
+    def test_verify_ssl_false_allows_insecure_tls(self):
+        """verify_ssl: false goes through the esp32 helper that owns the global flags."""
         mock_esp32 = self._run_to_code({"verify_ssl": False})
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_INSECURE", True
-        )
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", True
-        )
+        mock_esp32.allow_insecure_tls.assert_called_once_with()
 
-    def test_verify_ssl_true_does_not_set_insecure_flags(self):
-        """verify_ssl: true must not leave the insecure flags enabled."""
+    def test_verify_ssl_true_leaves_insecure_flags_alone(self):
+        """
+        The flags are global: switching them off would undo a verify_ssl: false
+        from another hub or from the built-in http_request in the same build.
+        """
         mock_esp32 = self._run_to_code({"verify_ssl": True})
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_INSECURE", False
-        )
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", False
+        mock_esp32.allow_insecure_tls.assert_not_called()
+        touched = [
+            c
+            for c in mock_esp32.add_idf_sdkconfig_option.call_args_list
+            if c.args
+            and c.args[0]
+            in {"CONFIG_ESP_TLS_INSECURE", "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY"}
+        ]
+        assert not touched, (
+            f"insecure flags must not be set by a verifying hub; found: {touched}"
         )

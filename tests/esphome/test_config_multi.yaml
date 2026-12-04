@@ -1,0 +1,39 @@
+# Tier 3: two hubs in one build — a verifying one next to one with verify_ssl: false.
+# Every action names its hub, as ESPHome requires once there are several.
+
+esphome:
+  name: http-async-test-multi
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: test_ssid
+  password: test_password
+
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: ../../components
+    components: [http_request_async]
+
+http_request_async:
+  - id: verified_client
+    verify_ssl: true
+  - id: insecure_client
+    verify_ssl: false
+    task_priority: 1
+
+interval:
+  - interval: 1h
+    then:
+      - http_request_async.get:
+          http_request_async_id: verified_client
+          url: "https://example.com/"
+      - http_request_async.get:
+          http_request_async_id: insecure_client
+          url: "https://192.168.1.100/self-signed"

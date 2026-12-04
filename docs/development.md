@@ -46,6 +46,7 @@ tests/
   native/idf_http_mock.cpp    Mock implementations; compiled with real IDF source
   esphome/test_config.yaml    ESPHome compile target (Tier 3)
   esphome/test_config_tls.yaml  Tier 3 overlay: same config with verify_ssl: true
+  esphome/test_config_multi.yaml Tier 3: two hubs (verify_ssl true + false) in one build
   esphome/hardware_test.yaml  Self-running hardware test suite (Tier 4)
 
 tools/

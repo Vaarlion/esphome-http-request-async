@@ -153,6 +153,9 @@ http_request_async:
         - logger.log: "Request failed"
 ```
 
+Every action also takes `timeout:` (templatable) to override the hub's `timeout`
+for that request.
+
 If the URL is a static string, the shorthand form works:
 
 ```yaml
@@ -250,6 +253,13 @@ automation context.
 
 The automation chain always continues after `on_response` or `on_error` — a
 failed request does not leave the script stalled.
+
+### Reboot and deep sleep
+
+A safe reboot or deep sleep drops the requests already made: no trigger fires
+and their scripts stop, so they do not hold up the shutdown. Requests made from
+`on_shutdown:` are still sent — they complete before the reboot continues, with
+their triggers, as with the built-in component.
 
 ---
 
@@ -358,15 +368,32 @@ same `verify_ssl` setting and `ca_certificate_path`. Per-request CA
 certificates are not supported.
 
 If you need to talk to both verified and unverified endpoints, declare two hub
-instances with different `verify_ssl` settings and route requests accordingly.
+instances with different `verify_ssl` settings and route requests accordingly:
 
-### No request cancellation
+```yaml
+http_request_async:
+  - id: lan_client
+    verify_ssl: false
+  - id: cloud_client
+    verify_ssl: true
 
-Once a request is enqueued it runs to completion or until it times out. Stopping
-the parent script (`script.stop`, `mode: restart`) suppresses the `on_response` /
-`on_error` triggers of every request it has in flight and does not resume the
-chain, but does not abort the underlying network transfer — the worker task keeps
-running.
+# with several hubs every action names its hub
+- http_request_async.get:
+    http_request_async_id: lan_client
+    url: "https://192.168.1.10/status"
+```
+
+`verify_ssl: false` switches certificate checking off at the ESP-IDF level for the
+whole build, but a hub with `verify_ssl: true` still attaches its CA and verifies.
+
+### Cancellation waits for the current network step
+
+Stopping the parent script (`script.stop`, `mode: restart`) drops every request it
+has in flight: no trigger fires and the chain does not resume. A request still in
+the queue is never sent. One already on the network is closed at the next
+checkpoint — after the response headers, between redirect hops, or between body
+reads — so a request waiting on a slow server holds its worker until that server
+answers or `timeout` expires.
 
 ### JSON `dict` form: string values only
 

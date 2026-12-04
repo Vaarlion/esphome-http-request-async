@@ -31,6 +31,7 @@ from esphome.core import CORE as CORE, Lambda
 CODEOWNERS = ["@Vaarlion"]
 DEPENDENCIES = ["network"]
 AUTO_LOAD = ["json"]
+MULTI_CONF = True
 
 # ── Private config-key constants ──────────────────────────────────────────────
 CONF_FOLLOW_REDIRECTS = "follow_redirects"
@@ -117,13 +118,8 @@ async def to_code(config):
         else:
             # Setting CONFIG_MBEDTLS_CERTIFICATE_BUNDLE directly selects the full bundle
             esp32.require_certificate_bundle()
-
-    esp32.add_idf_sdkconfig_option(
-        "CONFIG_ESP_TLS_INSECURE", not config[CONF_VERIFY_SSL]
-    )
-    esp32.add_idf_sdkconfig_option(
-        "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", not config[CONF_VERIFY_SSL]
-    )
+    else:
+        esp32.allow_insecure_tls()
 
 
 # ── URL validator ─────────────────────────────────────────────────────────────
@@ -151,6 +147,7 @@ _ACTION_BASE_SCHEMA = cv.Schema(
             cv.Schema({cv.string: cv.templatable(cv.string)})
         ),
         cv.Optional(CONF_COLLECT_HEADERS): cv.ensure_list(cv.string),
+        cv.Optional(CONF_TIMEOUT): cv.templatable(cv.positive_time_period_milliseconds),
         cv.Optional(CONF_CAPTURE_RESPONSE, default=False): cv.boolean,
         cv.Optional(CONF_MAX_RESPONSE_BUFFER_SIZE, default="1kB"): cv.validate_bytes,
         cv.Optional(CONF_ON_RESPONSE): automation.validate_automation(single=True),
@@ -204,6 +201,10 @@ async def _build_action(config, action_id, template_arg, args):
         cg.add(var.set_capture_response(True))
 
     cg.add(var.set_max_response_buffer_size(config[CONF_MAX_RESPONSE_BUFFER_SIZE]))
+
+    if CONF_TIMEOUT in config:
+        timeout_t = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
+        cg.add(var.set_timeout(timeout_t))
 
     # Request headers
     request_headers = config.get(CONF_REQUEST_HEADERS, {})
