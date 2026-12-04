@@ -1,43 +1,62 @@
+> [!IMPORTANT]
+> **ESPHome 2026.11 made the built-in `http_request` non-blocking**
+> ([esphome#21486](https://github.com/esphome/esphome/pull/21486)). It now runs requests from
+> its `loop()` in steps, and the automation waits for the response exactly as it does here.
+> **For most setups, switch back to the built-in component.**
+>
+> What it still does on the main loop, measured on an ESP32-S3 (ESP-IDF 5.5.6, ESPHome 2026.11.2,
+> worst main-loop stall of three runs per case):
+>
+> | Request | built-in `http_request` | `http_request_async` |
+> |---|---:|---:|
+> | Plain HTTP on the LAN (GET, POST 16 kB, 32 kB body, chunked, slow server) | 10–26 ms | 2–6 ms |
+> | HTTPS (`www.google.com`, TLS handshake) | **~1050 ms** | 1–6 ms |
+> | Host that does not answer (`timeout: 3s`) | **3017 ms** — the whole timeout | 9 ms |
+> | Port behind a firewall that drops the SYN (`timeout: 10s`) | **10 015 ms** | 10 ms |
+> | DNS failure | 24 ms | 10 ms |
+>
+> The built-in component blocks for the TCP connect (DNS, SYN), the TLS handshake crypto and
+> each TLS record of an HTTPS body; its PR lists these as known limits. Total request times are
+> the same for both.
+>
+> **Keep this component only if** a stall like the ones in bold matters to you: HTTPS requests,
+> or hosts that can be down (each request then freezes the loop for its full `timeout`), on a
+> device whose loop must keep running — BLE proxy, LED effects, displays, fast sensors.
+> Otherwise prefer the built-in one: it runs on every platform and its `script.stop` interrupts
+> a request that is waiting on the server.
+>
+> This project stays maintained while those gaps remain upstream, and will be archived once
+> they are closed.
+
 > [!WARNING]
 > **This project was written entirely by AI (Claude), prompted by a non-developer.**
 >
-> It exists as a functional workaround for a personal project. It is not a proper ESPHome
-> implementation and should not be treated as one. The component fills a genuine,
-> long-standing gap in ESPHome:
->
-> - **[feature-requests#799](https://github.com/esphome/feature-requests/issues/799)** —
->   "Non-blocking http requests" — open since July 2020, no milestone, no assignee.
-> - **[PR#7892](https://github.com/esphome/esphome/pull/7892)** —
->   "[http_request] don't block loop with actions" — the only serious upstream attempt,
->   closed stale in February 2026.
->
-> If you are a real ESPHome developer reading this: **please do this properly.** The problem
-> is real, documented, and affects anyone using `http_request` with automations.
->
-> The code here was written as carefully as an AI conversation allows — with tests,
-> documented design decisions, and a sensible architecture. It runs in production on real
-> hardware. But it was not written by someone who knows the ESPHome internals, and it has
-> not been reviewed by anyone who does. Use it at your own risk, and treat it as a reference
-> for what a proper implementation might look like — not as the implementation itself.
+> It was a functional workaround for a personal project, written before ESPHome solved the
+> problem itself ([feature-requests#799](https://github.com/esphome/feature-requests/issues/799),
+> open from 2020 until 2026.11). It is not a proper ESPHome implementation and has not been
+> reviewed by anyone who knows the ESPHome internals. It runs in production on real hardware,
+> with tests and documented design decisions, but use it at your own risk.
 
 ---
 
 # ESPHome HTTP Request Async
 
-Non-blocking HTTP requests for **ESP32 + ESP-IDF**. The ESPHome main loop never pauses.
+Non-blocking HTTP requests for **ESP32 + ESP-IDF**, run on a FreeRTOS worker task pinned away
+from the main loop.
 
 ---
 
 ## The problem
 
-The built-in `http_request` component holds the ESPHome main loop for the full
-duration of every request — typically 50–4500 ms per call. During that window,
-every sensor poll, BLE scan, switch debounce, and display refresh is suspended.
+Until ESPHome 2026.11 the built-in `http_request` held the main loop for the whole
+request. Since 2026.11 it steps through the request from its `loop()`, but the TCP
+connect, the TLS handshake and HTTPS body reads still run on the main loop (see the
+measurements at the top). During those, every sensor poll, BLE scan, switch debounce
+and display refresh waits.
 
 ```
-http_request (built-in):
-  Main loop:  ──── [████████████ HTTP 380ms ████████████] ──── sensors ──▶
-                    everything else stops here ↑
+http_request (built-in, 2026.11, HTTPS to a host that is up):
+  Main loop:  ──── [██ TLS handshake ~1 s ██] ──── sensors ──── [█ body █] ──▶
 
 http_request_async (this):
   Main loop:  ──── sensors / BLE / switches / display ──────────────────▶
@@ -45,7 +64,8 @@ http_request_async (this):
   Automation:        │←── waiting ──→│ continue next step
 ```
 
-Requests run on a dedicated FreeRTOS worker task. Inside an automation, the action
+Requests run on a dedicated FreeRTOS worker task, pinned to core 0 on dual-core chips
+(the main loop runs on core 1). Inside an automation, the action
 pauses the chain at the HTTP step and resumes it when the response arrives — so
 sequential scripts (`http post` → `script.execute`) work exactly as written.
 
@@ -67,7 +87,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/Vaarlion/esphome-http-request-async
-      ref: esphome-2026.10
+      ref: esphome-2026.11
     components: [http_request_async]
 ```
 
@@ -96,6 +116,7 @@ external_components:
 | `esphome-2026.8` | 2026.8.x |
 | `esphome-2026.9` | 2026.9.x |
 | `esphome-2026.10` | 2026.10.x |
+| `esphome-2026.11` | 2026.11.x |
 
 ---
 
@@ -350,12 +371,20 @@ Rename the hub and action prefixes:
 | `http_request.post:` | `http_request_async.post:` |
 | `http_request.send:` | `http_request_async.send:` |
 
-All configuration keys carry over unchanged.
+The other keys carry over, except two of the built-in hub: replace
+`max_concurrent_requests` with `task_count`, and drop `watchdog_timeout` (the
+worker task is not watched, so there is nothing to extend).
 
 **One behaviour difference:** the built-in component routes all completed
 requests — including 4xx/5xx — through `on_response`. This component routes
 4xx/5xx through `on_error` instead. Adjust any `on_response` handlers that
 currently check `response->status_code >= 400`.
+
+### Back to the built-in component
+
+Rename the prefixes back, remove `task_count`, `task_stack_size` and
+`task_priority` (use `max_concurrent_requests` for concurrency), and move any
+4xx/5xx handling from `on_error` into `on_response`.
 
 ---
 
