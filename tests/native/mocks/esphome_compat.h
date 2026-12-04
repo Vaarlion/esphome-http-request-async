@@ -96,6 +96,15 @@ inline BaseType_t xTaskCreate(void (*)(void *), const char *, uint32_t,
   return pdPASS;
 }
 
+inline BaseType_t g_last_task_core = -1;
+inline BaseType_t xTaskCreatePinnedToCore(void (*)(void *), const char *, uint32_t, void *, uint32_t,
+                                          TaskHandle_t *handle, BaseType_t core) {
+  g_last_task_core = core;
+  if (handle)
+    *handle = reinterpret_cast<void *>(1);
+  return pdPASS;
+}
+
 // ── esp_err stubs ─────────────────────────────────────────────────────────────
 using esp_err_t = int;
 constexpr esp_err_t ESP_OK = 0;

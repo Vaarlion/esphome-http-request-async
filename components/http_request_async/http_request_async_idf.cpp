@@ -78,8 +78,15 @@ void HttpRequestAsyncComponent::setup() {
     char task_name[16];
     snprintf(task_name, sizeof(task_name), "http_async_%u", i);
 
+#if CONFIG_FREERTOS_UNICORE
     const BaseType_t ret = xTaskCreate(HttpRequestAsyncComponent::worker_task_fn, task_name, this->task_stack_size_,
                                        this, this->task_priority_, &this->worker_task_handles_[i]);
+#else
+    // loopTask is pinned to core 1 at priority 1: on that core the worker's TLS crypto would preempt it
+    const BaseType_t ret =
+        xTaskCreatePinnedToCore(HttpRequestAsyncComponent::worker_task_fn, task_name, this->task_stack_size_, this,
+                                this->task_priority_, &this->worker_task_handles_[i], 0);
+#endif
 
     if (ret != pdPASS) {
       ESP_LOGE(TAG, "Failed to create worker task %u/%u (stack=%" PRIu32 ", priority=%u)", i + 1, this->task_count_,

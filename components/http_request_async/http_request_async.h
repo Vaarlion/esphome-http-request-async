@@ -157,7 +157,7 @@ class HttpRequestAsyncComponent : public Component {
   uint16_t buffer_size_rx_{512};
   uint16_t buffer_size_tx_{512};
   uint32_t task_stack_size_{8192};
-  uint8_t task_priority_{5};
+  uint8_t task_priority_{1};
   uint8_t task_count_{1};
   std::string useragent_;
   std::string ca_certificate_;

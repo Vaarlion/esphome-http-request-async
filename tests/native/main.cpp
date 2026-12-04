@@ -1026,6 +1026,20 @@ TEST(HttpRequestAsync, IdfForcedRebootFinishesOutstandingRequests) {
   EXPECT_FALSE(action.is_running());
 }
 
+// ── The worker stays off the loop's core ────────────────────────────────────
+//
+// ESPHome pins loopTask (priority 1) to core 1 on dual-core chips; a worker at a
+// higher priority there preempts the loop for the whole TLS handshake.
+
+TEST(HttpRequestAsync, WorkerTasksArePinnedToCoreZero) {
+  g_last_task_core = -1;
+  HttpRequestAsyncComponent comp;
+  comp.set_task_count(2);
+  comp.setup();
+  EXPECT_FALSE(comp.is_failed());
+  EXPECT_EQ(g_last_task_core, 0);
+}
+
 // ── 302×3 chain resolves to the final 200 ────────────────────────────────────
 //
 // Mirrors hardware test 9/12 (/redirect?n=3 → /fast).

@@ -121,9 +121,10 @@ class TestHubSchema:
         assert result["task_stack_size"] == 8192
 
     def test_default_task_priority(self):
+        """The main loop's priority: on a single-core chip anything higher preempts it during TLS crypto."""
         schema = _get_schema()
         result = schema({})
-        assert result["task_priority"] == 5
+        assert result["task_priority"] == 1
 
     def test_custom_timeout(self):
         schema = _get_schema()

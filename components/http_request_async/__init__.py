@@ -78,7 +78,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_TASK_STACK_SIZE, default=8192): cv.int_range(
                 min=4096, max=65536
             ),
-            cv.Optional(CONF_TASK_PRIORITY, default=5): cv.int_range(min=1, max=24),
+            cv.Optional(CONF_TASK_PRIORITY, default=1): cv.int_range(min=1, max=24),
             cv.Optional(CONF_TASK_COUNT, default=1): cv.int_range(min=1, max=8),
             cv.Optional(
                 CONF_USERAGENT,

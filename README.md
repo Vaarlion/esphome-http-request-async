@@ -112,7 +112,7 @@ http_request_async:
   buffer_size_tx: 512         # ESP-IDF transmit buffer in bytes
   task_count: 1               # concurrent worker tasks (1–8)
   task_stack_size: 8192       # FreeRTOS stack per worker in bytes
-  task_priority: 5            # FreeRTOS priority (1–24)
+  task_priority: 1            # FreeRTOS priority (1–24)
   useragent: "MyDevice/1.0"   # defaults to ESPHome/<version>
   ca_certificate_path: ca.pem # PEM for custom/self-signed TLS
 ```
@@ -127,7 +127,7 @@ http_request_async:
 | `buffer_size_tx` | `512` | Increase for large request bodies. |
 | `task_count` | `1` | See [Concurrency](#concurrency). |
 | `task_stack_size` | `8192` | Decrease only if RAM is very tight. |
-| `task_priority` | `5` | Higher = preempts lower-priority tasks. |
+| `task_priority` | `1` | The main loop's own priority. On single-core chips (C3, C6, S2, H2) a higher value lets TLS crypto preempt the loop for the whole handshake; on dual-core chips the worker is pinned to core 0, away from the loop, so this matters less. |
 | `ca_certificate_path` | — | If omitted and `verify_ssl: true`, uses ESP-IDF's common-CAs bundle (covers ~99% of public sites). For uncommon CAs set `esp32: framework: advanced: use_full_certificate_bundle: true`. |
 
 ---
