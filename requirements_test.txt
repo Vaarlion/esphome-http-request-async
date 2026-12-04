@@ -11,3 +11,8 @@
 esphome
 pytest
 pytest-asyncio
+
+# Linters pinned to the versions esphome/esphome uses (requirements_test.txt and
+# requirements_dev.txt): formatter output changes between releases.
+ruff==0.17.3
+clang-format==23.1.3

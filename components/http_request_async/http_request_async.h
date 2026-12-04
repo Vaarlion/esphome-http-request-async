@@ -184,11 +184,9 @@ class HttpRequestAsyncComponent : public Component {
 // num_running_ stays raised until on_complete_cb calls play_next_(), so the base
 // is_running() covers every in-flight request.
 
-template<typename... Ts>
-class HttpRequestAsyncSendAction : public Action<Ts...> {
+template<typename... Ts> class HttpRequestAsyncSendAction : public Action<Ts...> {
  public:
-  explicit HttpRequestAsyncSendAction(HttpRequestAsyncComponent *parent)
-      : parent_(parent) {}
+  explicit HttpRequestAsyncSendAction(HttpRequestAsyncComponent *parent) : parent_(parent) {}
 
   // ── Templatable config values ────────────────────────────────────────────
   TEMPLATABLE_VALUE(std::string, url)
@@ -203,17 +201,13 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
     this->request_headers_.push_back({key, std::move(value)});
   }
 
-  void add_collect_header(const char *lower_name) {
-    this->lower_case_collect_headers_.emplace_back(lower_name);
-  }
+  void add_collect_header(const char *lower_name) { this->lower_case_collect_headers_.emplace_back(lower_name); }
 
   void init_json(size_t count) { this->json_pairs_.init(count); }
   void add_json(const char *key, TemplatableValue<std::string, Ts...> value) {
     this->json_pairs_.push_back({key, std::move(value)});
   }
-  void set_json(std::function<void(Ts..., JsonObject)> func) {
-    this->json_func_ = std::move(func);
-  }
+  void set_json(std::function<void(Ts..., JsonObject)> func) { this->json_func_ = std::move(func); }
 
   // ── Trigger accessors (used by Python codegen) ───────────────────────────
 
@@ -235,9 +229,7 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
 
   // ── Async action implementation ──────────────────────────────────────────
 
-  // play() is pure virtual in Action<Ts...> (ESPHome 2024.x+).
-  // play_complex() is overridden below so play() is never called in practice;
-  // this stub satisfies the abstract class requirement.
+  // Pure virtual in Action<Ts...>; never called, as play_complex() is overridden
   void play(const Ts &...x) override {}  // NOLINT(readability-named-parameter)
 
   void play_complex(const Ts &...x) override {
@@ -266,8 +258,7 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
     if (this->body_.has_value()) {
       req->body = this->body_.value(x...);
     } else if (this->json_func_ != nullptr) {
-      req->body = json::build_json(
-          [this, x...](JsonObject root) mutable { this->json_func_(x..., root); });
+      req->body = json::build_json([this, x...](JsonObject root) mutable { this->json_func_(x..., root); });
     } else if (!this->json_pairs_.empty()) {
       req->body = json::build_json([this, x...](JsonObject root) mutable {
         for (const auto &pair : this->json_pairs_) {
@@ -284,33 +275,25 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
     // They are `mutable` so those copies stay bindable to a reference in Ts...
     auto args_tuple = std::make_tuple(x...);
 
-    req->on_response_cb = [this, generation, args_tuple,
-                           capture](std::shared_ptr<HttpContainer> container) mutable {
+    req->on_response_cb = [this, generation, args_tuple, capture](std::shared_ptr<HttpContainer> container) mutable {
       if (generation != this->stop_generation_)
         return;
       if (capture) {
         // Pass body by reference — the lambda runs synchronously so the copy
         // in `container->body` is alive for the entire trigger invocation.
         std::string body = container->body;
-        std::apply(
-            [this, &container, &body](Ts... a) {
-              this->response_trigger_.trigger(container, body, a...);
-            },
-            args_tuple);
+        std::apply([this, &container, &body](Ts... a) { this->response_trigger_.trigger(container, body, a...); },
+                   args_tuple);
       } else {
-        std::apply(
-            [this, &container](Ts... a) {
-              this->response_trigger_no_body_.trigger(container, a...);
-            },
-            args_tuple);
+        std::apply([this, &container](Ts... a) { this->response_trigger_no_body_.trigger(container, a...); },
+                   args_tuple);
       }
     };
 
     req->on_error_cb = [this, generation, args_tuple]() mutable {
       if (generation != this->stop_generation_)
         return;
-      std::apply([this](Ts... a) { this->error_trigger_.trigger(a...); },
-                 args_tuple);
+      std::apply([this](Ts... a) { this->error_trigger_.trigger(a...); }, args_tuple);
     };
 
     req->on_complete_cb = [this, generation, args_tuple]() mutable {
@@ -336,10 +319,8 @@ class HttpRequestAsyncSendAction : public Action<Ts...> {
   size_t max_response_buffer_size_{1024};
   std::vector<std::string> lower_case_collect_headers_;
 
-  FixedVector<std::pair<const char *, TemplatableFn<const char *, Ts...>>>
-      request_headers_{};
-  FixedVector<std::pair<const char *, TemplatableValue<std::string, Ts...>>>
-      json_pairs_{};
+  FixedVector<std::pair<const char *, TemplatableFn<const char *, Ts...>>> request_headers_{};
+  FixedVector<std::pair<const char *, TemplatableValue<std::string, Ts...>>> json_pairs_{};
   std::function<void(Ts..., JsonObject)> json_func_{nullptr};
 
   // Triggers — value members (one per action instance, created at startup).

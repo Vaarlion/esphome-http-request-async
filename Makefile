@@ -8,6 +8,8 @@
 #   make test         → run all tests (C++ + Python)
 #   make test-native  → C++ unit tests only (fastest, no ESPHome needed)
 #   make test-python  → Python schema tests only
+#   make lint         → ruff + clang-format check (ESPHome's own configs)
+#   make format       → apply ruff + clang-format fixes
 #   make compile      → ESPHome compile check (codegen + C++, no flash, warnings fail)
 #   make flash        → compile + OTA flash + tail logs  [DEVICE=ip optional]
 #   make logs         → tail device logs without flashing  [DEVICE=ip optional]
@@ -30,6 +32,8 @@ ESPHOME_OBJ_DIR = $(ESPHOME_BUILD)/build/*/build/esp-idf/src/CMakeFiles/__idf_sr
 # YAML: lambda warnings are reported against the config file (#line)
 WARNING_SCOPE   := components/http_request_async/|src/main\.cpp:|[^/ ]+\.yaml:
 PYTHON_TESTS   := tests/python/
+PY_SOURCES     := components/ tests/python/ tools/
+CPP_SOURCES    := $(wildcard components/http_request_async/*.h components/http_request_async/*.cpp)
 
 # Hardware test — compile-check + flash target
 HW_TEST_CONFIG := tests/esphome/hardware_test.yaml
@@ -47,6 +51,8 @@ VENV          := .venv
 VENV_SENTINEL := $(VENV)/.installed
 PYTEST        := $(VENV)/bin/pytest
 PYTHON        := $(VENV)/bin/python3
+RUFF          := $(VENV)/bin/ruff
+CLANG_FORMAT  := $(VENV)/bin/clang-format
 ESPHOME       := $(shell test -f $(VENV)/bin/esphome && echo $(VENV)/bin/esphome || echo esphome)
 
 # ── Colours (suppressed when not a terminal) ───────────────────────────────────
@@ -94,6 +100,18 @@ test-python: $(VENV_SENTINEL)  ## Run Python schema tests (auto-inits venv if ne
 	@echo "$(BOLD)── Python tests ──$(RESET)"
 	@$(PYTEST) $(PYTHON_TESTS) -v && echo "$(GREEN)Python tests: PASSED$(RESET)" || \
 	  (echo "$(RED)Python tests: FAILED$(RESET)"; exit 1)
+
+.PHONY: lint
+lint: $(VENV_SENTINEL)  ## ruff + clang-format check with ESPHome's configs (no changes made)
+	@echo "$(BOLD)── Lint ──$(RESET)"
+	@$(RUFF) check $(PY_SOURCES) && $(RUFF) format --check $(PY_SOURCES) && \
+	  $(CLANG_FORMAT) --dry-run -Werror $(CPP_SOURCES) && echo "$(GREEN)Lint: PASSED$(RESET)" || \
+	  (echo "$(RED)Lint: FAILED — run: make format$(RESET)"; exit 1)
+
+.PHONY: format
+format: $(VENV_SENTINEL)  ## Apply ruff fixes + formatting and clang-format in place
+	@$(RUFF) check --fix $(PY_SOURCES); $(RUFF) format $(PY_SOURCES)
+	@$(CLANG_FORMAT) -i $(CPP_SOURCES)
 
 # Objects are deleted first: a cached object emits no warnings
 define esphome_checked_compile
@@ -223,6 +241,7 @@ help:  ## Show this help
 	@echo "  make upgrade       pull latest ESPHome after a monthly release"
 	@echo "  make check-deps    verify all tools are installed"
 	@echo "  make test          run C++ + Python tests"
+	@echo "  make lint          ruff + clang-format check"
 	@echo "  make compile       full ESPHome compilation check (~3 min)"
 	@echo ""
 	@echo "$(BOLD)Hardware testing (Tier 4):$(RESET)"

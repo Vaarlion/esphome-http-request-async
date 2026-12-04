@@ -23,10 +23,10 @@ Run:
 import http.server
 import json
 import os
+from socketserver import ThreadingMixIn
 import sys
 import time
-from socketserver import ThreadingMixIn
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urlparse
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
 
@@ -36,7 +36,9 @@ X_SERVER = "http_request_async-test"
 class TestHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         ts = time.strftime("%H:%M:%S")
-        print(f"[{ts}] {self.address_string()} {self.command} {self.path} — {fmt % args}")
+        print(
+            f"[{ts}] {self.address_string()} {self.command} {self.path} — {fmt % args}"
+        )
 
     def _read_body(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -82,11 +84,16 @@ class TestHandler(http.server.BaseHTTPRequestHandler):
             print(f"  → sleeping {delay}s")
             t0 = time.monotonic()
             time.sleep(delay)
-            self._send(200, json.dumps({
-                "path": "/slow",
-                "delay_requested": delay,
-                "delay_actual": round(time.monotonic() - t0, 3),
-            }))
+            self._send(
+                200,
+                json.dumps(
+                    {
+                        "path": "/slow",
+                        "delay_requested": delay,
+                        "delay_actual": round(time.monotonic() - t0, 3),
+                    }
+                ),
+            )
 
         elif path == "/fast":
             self._send(200, json.dumps({"path": "/fast", "ts": time.time()}))
@@ -97,13 +104,16 @@ class TestHandler(http.server.BaseHTTPRequestHandler):
 
         elif path == "/stream":
             lines = int(params.get("lines", ["5"])[0])
-            body = "\n".join(
-                json.dumps({"line": i, "ts": time.time()}) for i in range(lines)
-            ) + "\n"
+            body = (
+                "\n".join(
+                    json.dumps({"line": i, "ts": time.time()}) for i in range(lines)
+                )
+                + "\n"
+            )
             self._send_chunked(body, "application/x-ndjson")
 
         elif path == "/headers":
-            echoed = {k: v for k, v in self.headers.items()}
+            echoed = dict(self.headers.items())
             self._send(200, json.dumps({"headers": echoed}))
 
         elif path == "/redirect":
@@ -128,10 +138,7 @@ class TestHandler(http.server.BaseHTTPRequestHandler):
 
         elif path == "/unreachable":
             print("  → hanging forever")
-            try:
-                time.sleep(3600)
-            except Exception:
-                pass
+            time.sleep(3600)
 
         else:
             self._send(404, json.dumps({"error": f"unknown path: {path}"}))
@@ -144,11 +151,16 @@ class TestHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/echo":
             time.sleep(1.0)
-            self._send(200, json.dumps({
-                "path": "/echo",
-                "received": body.decode(errors="replace"),
-                "content_type": self.headers.get("Content-Type", ""),
-            }))
+            self._send(
+                200,
+                json.dumps(
+                    {
+                        "path": "/echo",
+                        "received": body.decode(errors="replace"),
+                        "content_type": self.headers.get("Content-Type", ""),
+                    }
+                ),
+            )
         else:
             self._send(404, json.dumps({"error": f"unknown path: {path}"}))
 
@@ -167,34 +179,40 @@ class TestHandler(http.server.BaseHTTPRequestHandler):
         path, _ = self._parsed()
         body = self._read_body()
         if path == "/patch":
-            self._send(200, json.dumps({
-                "path": "/patch",
-                "received": body.decode(errors="replace"),
-            }))
+            self._send(
+                200,
+                json.dumps(
+                    {
+                        "path": "/patch",
+                        "received": body.decode(errors="replace"),
+                    }
+                ),
+            )
         else:
             self._send(404, json.dumps({"error": f"unknown path: {path}"}))
 
 
 class ThreadingHTTPServer(ThreadingMixIn, http.server.HTTPServer):
     """Each request in its own thread so /unreachable doesn't block others."""
+
     daemon_threads = True
 
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", PORT), TestHandler)
     print(f"http_request_async test server on port {PORT}")
-    print(f"  GET  /slow?delay=N       slow response")
-    print(f"  GET  /fast               immediate 200 + X-Server header")
-    print(f"  GET  /bytes?size=N       N bytes with Content-Length")
-    print(f"  GET  /stream?lines=N     chunked response (no Content-Length)")
-    print(f"  GET  /headers            echo request headers as JSON")
-    print(f"  GET  /redirect?n=N       N-hop redirect chain")
-    print(f"  GET  /status?code=N      return that HTTP status code")
-    print(f"  GET  /error              always 500")
-    print(f"  GET  /unreachable        hangs forever (timeout test)")
-    print(f"  POST /echo               echo body (1 s delay)")
-    print(f"  DELETE /delete           200")
-    print(f"  PATCH /patch             200 + echo body")
+    print("  GET  /slow?delay=N       slow response")
+    print("  GET  /fast               immediate 200 + X-Server header")
+    print("  GET  /bytes?size=N       N bytes with Content-Length")
+    print("  GET  /stream?lines=N     chunked response (no Content-Length)")
+    print("  GET  /headers            echo request headers as JSON")
+    print("  GET  /redirect?n=N       N-hop redirect chain")
+    print("  GET  /status?code=N      return that HTTP status code")
+    print("  GET  /error              always 500")
+    print("  GET  /unreachable        hangs forever (timeout test)")
+    print("  POST /echo               echo body (1 s delay)")
+    print("  DELETE /delete           200")
+    print("  PATCH /patch             200 + echo body")
     print()
     try:
         server.serve_forever()

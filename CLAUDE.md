@@ -59,6 +59,7 @@ ESP-IDF will fail at the schema validation level (`cv.only_on_esp32`).
 http_request_async/
 ├── CLAUDE.md                       ← you are here
 ├── Makefile                        ← ALL dev operations go through here
+├── ruff.toml / .clang-format       ← copies of ESPHome's lint configs (make lint)
 ├── README.md                       ← user-facing documentation
 ├── .gitignore
 ├── .claude/
@@ -111,6 +112,8 @@ make check-deps        # verify all tools are present and the venv is ready
 make test              # run C++ unit tests + Python schema tests
 make test-native       # C++ tests only (no esphome/python/venv needed)
 make test-python       # Python tests only — auto-runs `make init` if venv missing
+make lint              # ruff + clang-format check with ESPHome's own configs
+make format            # apply ruff + clang-format fixes
 make compile           # esphome compile check, both configs, warnings fail (no hardware)
 make flash             # warning-checked compile + OTA flash hardware test suite + tail logs
 make logs              # tail logs from the running device (no reflash)
@@ -153,7 +156,7 @@ The `upgrade` target is the only thing that needs to run. If `make test` and
 | Modified `http_request_async.h` or action template | `make test-native` |
 | Modified `http_request_async_idf.cpp` | `make test-native && make compile` |
 | Added a new YAML key end-to-end | `make test && make compile` |
-| Before committing | `make test && make compile` |
+| Before committing | `make lint && make test && make compile` |
 
 ---
 

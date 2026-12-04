@@ -49,10 +49,10 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
       break;
     }
 
-    // HTTP_EVENT_ON_DATA is NOT fired in the streaming API
-    // (esp_http_client_open / fetch_headers / read). Body data is read
-    // explicitly via esp_http_client_read() below. This event only fires
-    // when using esp_http_client_perform().
+      // HTTP_EVENT_ON_DATA is NOT fired in the streaming API
+      // (esp_http_client_open / fetch_headers / read). Body data is read
+      // explicitly via esp_http_client_read() below. This event only fires
+      // when using esp_http_client_perform().
 
     default:
       break;
@@ -63,10 +63,8 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
 // ── Component lifecycle ───────────────────────────────────────────────────────
 
 void HttpRequestAsyncComponent::setup() {
-  this->request_queue_ =
-      xQueueCreate(QUEUE_DEPTH, sizeof(PendingRequest *));
-  this->response_queue_ =
-      xQueueCreate(QUEUE_DEPTH, sizeof(PendingRequest *));
+  this->request_queue_ = xQueueCreate(QUEUE_DEPTH, sizeof(PendingRequest *));
+  this->response_queue_ = xQueueCreate(QUEUE_DEPTH, sizeof(PendingRequest *));
 
   if (this->request_queue_ == nullptr || this->response_queue_ == nullptr) {
     ESP_LOGE(TAG, "Failed to create FreeRTOS queues — out of heap");
@@ -79,24 +77,19 @@ void HttpRequestAsyncComponent::setup() {
     char task_name[16];
     snprintf(task_name, sizeof(task_name), "http_async_%u", i);
 
-    const BaseType_t ret = xTaskCreate(
-        HttpRequestAsyncComponent::worker_task_fn,
-        task_name,
-        this->task_stack_size_,
-        this,
-        this->task_priority_,
-        &this->worker_task_handles_[i]);
+    const BaseType_t ret = xTaskCreate(HttpRequestAsyncComponent::worker_task_fn, task_name, this->task_stack_size_,
+                                       this, this->task_priority_, &this->worker_task_handles_[i]);
 
     if (ret != pdPASS) {
-      ESP_LOGE(TAG, "Failed to create worker task %u/%u (stack=%" PRIu32 ", priority=%u)",
-               i + 1, this->task_count_, this->task_stack_size_, this->task_priority_);
+      ESP_LOGE(TAG, "Failed to create worker task %u/%u (stack=%" PRIu32 ", priority=%u)", i + 1, this->task_count_,
+               this->task_stack_size_, this->task_priority_);
       this->mark_failed();
       return;
     }
   }
 
-  ESP_LOGD(TAG, "Started %u worker task(s) (stack=%" PRIu32 " each, priority=%u)",
-           this->task_count_, this->task_stack_size_, this->task_priority_);
+  ESP_LOGD(TAG, "Started %u worker task(s) (stack=%" PRIu32 " each, priority=%u)", this->task_count_,
+           this->task_stack_size_, this->task_priority_);
 }
 
 void HttpRequestAsyncComponent::loop() {
@@ -124,18 +117,14 @@ void HttpRequestAsyncComponent::loop() {
 void HttpRequestAsyncComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "HTTP Request Async:");
   ESP_LOGCONFIG(TAG, "  Timeout:          %" PRIu32 " ms", this->timeout_ms_);
-  ESP_LOGCONFIG(TAG, "  Follow redirects: %s",
-                this->follow_redirects_ ? "true" : "false");
+  ESP_LOGCONFIG(TAG, "  Follow redirects: %s", this->follow_redirects_ ? "true" : "false");
   ESP_LOGCONFIG(TAG, "  Redirect limit:   %u", this->redirect_limit_);
-  ESP_LOGCONFIG(TAG, "  Verify SSL:       %s",
-                this->verify_ssl_ ? "true" : "false");
-  ESP_LOGCONFIG(TAG, "  Custom CA cert:   %s",
-                this->ca_certificate_.empty() ? "no" : "yes");
+  ESP_LOGCONFIG(TAG, "  Verify SSL:       %s", this->verify_ssl_ ? "true" : "false");
+  ESP_LOGCONFIG(TAG, "  Custom CA cert:   %s", this->ca_certificate_.empty() ? "no" : "yes");
   ESP_LOGCONFIG(TAG, "  RX buffer:        %u bytes", this->buffer_size_rx_);
   ESP_LOGCONFIG(TAG, "  TX buffer:        %u bytes", this->buffer_size_tx_);
   ESP_LOGCONFIG(TAG, "  Worker tasks:     %u", this->task_count_);
-  ESP_LOGCONFIG(TAG, "  Worker stack:     %" PRIu32 " bytes each (~%" PRIu32 " kB total)",
-                this->task_stack_size_,
+  ESP_LOGCONFIG(TAG, "  Worker stack:     %" PRIu32 " bytes each (~%" PRIu32 " kB total)", this->task_stack_size_,
                 (this->task_count_ * this->task_stack_size_ + 512) / 1024);
   ESP_LOGCONFIG(TAG, "  Worker priority:  %u", this->task_priority_);
   ESP_LOGCONFIG(TAG, "  User-Agent:       %s", this->useragent_.c_str());
@@ -200,8 +189,7 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
   if (!network::is_connected()) {
     ESP_LOGW(TAG, "Network lost before request started: %s", req->url.c_str());
     container->success = false;
-    container->duration_ms =
-        static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
+    container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
     xQueueSend(this->response_queue_, &req, portMAX_DELAY);
     return;
   }
@@ -259,8 +247,7 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
   if (client == nullptr) {
     ESP_LOGE(TAG, "esp_http_client_init() failed for %s", req->url.c_str());
     container->success = false;
-    container->duration_ms =
-        static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
+    container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
     xQueueSend(this->response_queue_, &req, portMAX_DELAY);
     return;
   }
@@ -295,8 +282,7 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
       ESP_LOGE(TAG, "esp_http_client_open() failed: %s", esp_err_to_name(err));
       esp_http_client_cleanup(client);
       container->success = false;
-      container->duration_ms =
-          static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
+      container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
       xQueueSend(this->response_queue_, &req, portMAX_DELAY);
       return;
     }
@@ -305,8 +291,7 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
       int remaining = current_body_len;
       int offset = 0;
       while (remaining > 0) {
-        const int written =
-            esp_http_client_write(client, req->body.c_str() + offset, remaining);
+        const int written = esp_http_client_write(client, req->body.c_str() + offset, remaining);
         // written == 0 is treated as an error: the IDF HTTP client is blocking,
         // so returning 0 bytes written with remaining > 0 is a stall condition
         // (closed connection, internal error, etc.). Looping on 0 would hang
@@ -325,8 +310,7 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
       esp_http_client_close(client);
       esp_http_client_cleanup(client);
       container->success = false;
-      container->duration_ms =
-          static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
+      container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
       xQueueSend(this->response_queue_, &req, portMAX_DELAY);
       return;
     }
@@ -340,20 +324,17 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
     // response" (success) and "transport error", so status_code is the
     // reliable discriminator.
     if (container->status_code <= 0) {
-      ESP_LOGW(TAG, "HTTP transport error (status=%d) for %s",
-               container->status_code, req->url.c_str());
+      ESP_LOGW(TAG, "HTTP transport error (status=%d) for %s", container->status_code, req->url.c_str());
       esp_http_client_close(client);
       esp_http_client_cleanup(client);
       container->success = false;
-      container->duration_ms =
-          static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
+      container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
       xQueueSend(this->response_queue_, &req, portMAX_DELAY);
       return;
     }
 
     // Follow redirect?
-    if (this->follow_redirects_ &&
-        container->status_code >= 300 && container->status_code < 400 &&
+    if (this->follow_redirects_ && container->status_code >= 300 && container->status_code < 400 &&
         redirect_count < static_cast<int>(this->redirect_limit_)) {
       // Only expose headers from the final response to on_response callbacks.
       container->response_headers_.clear();
@@ -375,20 +356,19 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
 
       if (redir_err != ESP_OK) {
         // No Location header (or malformed) — treat this response as final.
-        ESP_LOGW(TAG, "Redirect hop %d: no Location header in %d response — stopping",
-                 redirect_count, container->status_code);
+        ESP_LOGW(TAG, "Redirect hop %d: no Location header in %d response — stopping", redirect_count,
+                 container->status_code);
         break;
       }
 
-      ESP_LOGD(TAG, "Redirect hop %d/%u (status=%d) → following Location",
-               redirect_count, this->redirect_limit_, container->status_code);
+      ESP_LOGD(TAG, "Redirect hop %d/%u (status=%d) → following Location", redirect_count, this->redirect_limit_,
+               container->status_code);
       continue;
     }
 
-    if (this->follow_redirects_ &&
-        container->status_code >= 300 && container->status_code < 400) {
-      ESP_LOGW(TAG, "Redirect limit (%u) reached for %s — returning %d",
-               this->redirect_limit_, req->url.c_str(), container->status_code);
+    if (this->follow_redirects_ && container->status_code >= 300 && container->status_code < 400) {
+      ESP_LOGW(TAG, "Redirect limit (%u) reached for %s — returning %d", this->redirect_limit_, req->url.c_str(),
+               container->status_code);
     }
     break;
   }
@@ -397,12 +377,7 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
   container->content_length = hdr_len >= 0 ? static_cast<size_t>(hdr_len) : 0;
 
   // ── Read response body (if requested) ─────────────────────────────────
-  // esp_http_client_read() works for both Content-Length and chunked responses.
-  // For Content-Length responses the client reads exactly content_length bytes
-  // then returns 0. For chunked responses it decodes the chunks transparently.
-  // This must be called unconditionally when capture_response is set —
-  // is_chunked_response() must NOT gate this loop (that was the previous bug:
-  // non-chunked responses returned an empty body).
+  // esp_http_client_read() decodes chunked bodies itself, so is_chunked_response() must not gate this
   if (req->capture_response) {
     char buf[256];
     int read_len = 0;
@@ -412,18 +387,14 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
         // Cap was hit exactly on the previous iteration's boundary.
         // Log once and stop reading — no point burning the timeout draining data
         // that will be discarded.
-        ESP_LOGW(TAG, "Response body truncated at %zu bytes (max_response_buffer_size)",
-                 req->max_response_buffer_size);
+        ESP_LOGW(TAG, "Response body truncated at %zu bytes (max_response_buffer_size)", req->max_response_buffer_size);
         break;
       }
-      const size_t to_copy = std::min(
-          static_cast<size_t>(read_len),
-          req->max_response_buffer_size - already);
+      const size_t to_copy = std::min(static_cast<size_t>(read_len), req->max_response_buffer_size - already);
       container->body.append(buf, to_copy);
       if (to_copy < static_cast<size_t>(read_len)) {
         // This chunk straddled the cap boundary — last bytes we accept.
-        ESP_LOGW(TAG, "Response body truncated at %zu bytes (max_response_buffer_size)",
-                 req->max_response_buffer_size);
+        ESP_LOGW(TAG, "Response body truncated at %zu bytes (max_response_buffer_size)", req->max_response_buffer_size);
         break;
       }
     }
@@ -439,16 +410,14 @@ void HttpRequestAsyncComponent::execute_request_(PendingRequest *req) {
     container->content_length = container->body.size();
   }
 
-  container->duration_ms =
-      static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
+  container->duration_ms = static_cast<uint32_t>((esp_timer_get_time() - start_us) / 1000ULL);
   // 2xx / 3xx → success (on_response fires)
   // 4xx / 5xx → failure (on_error fires)
   // Transport failure is handled by the early-return paths above (success stays false).
   container->success = (container->status_code >= 200 && container->status_code < 400);
 
-  ESP_LOGD(TAG, "%s %s → %d (%" PRIu32 " ms, %zu bytes)", req->method.c_str(),
-           req->url.c_str(), container->status_code, container->duration_ms,
-           container->body.size());
+  ESP_LOGD(TAG, "%s %s → %d (%" PRIu32 " ms, %zu bytes)", req->method.c_str(), req->url.c_str(), container->status_code,
+           container->duration_ms, container->body.size());
 
   esp_http_client_close(client);
   esp_http_client_cleanup(client);
