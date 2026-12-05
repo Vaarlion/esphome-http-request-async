@@ -10,6 +10,8 @@ when the response arrives — sequential scripts work exactly as written.
 YAML interface intentionally mirrors http_request for easy migration.
 """
 
+import pathlib
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import esp32
@@ -24,11 +26,12 @@ from esphome.const import (
     CONF_URL,
     __version__,
 )
-from esphome.core import CORE, Lambda
+from esphome.core import CORE as CORE, Lambda
 
-CODEOWNERS = ["@your-github-handle"]
+CODEOWNERS = ["@Vaarlion"]
 DEPENDENCIES = ["network"]
 AUTO_LOAD = ["json"]
+MULTI_CONF = True
 
 # ── Private config-key constants ──────────────────────────────────────────────
 CONF_FOLLOW_REDIRECTS = "follow_redirects"
@@ -72,10 +75,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_VERIFY_SSL, default=True): cv.boolean,
             cv.Optional(CONF_BUFFER_SIZE_RX, default=512): cv.uint16_t,
             cv.Optional(CONF_BUFFER_SIZE_TX, default=512): cv.uint16_t,
-            cv.Optional(
-                CONF_TASK_STACK_SIZE, default=8192
-            ): cv.int_range(min=4096, max=65536),
-            cv.Optional(CONF_TASK_PRIORITY, default=5): cv.int_range(min=1, max=24),
+            cv.Optional(CONF_TASK_STACK_SIZE, default=8192): cv.int_range(
+                min=4096, max=65536
+            ),
+            cv.Optional(CONF_TASK_PRIORITY, default=1): cv.int_range(min=1, max=24),
             cv.Optional(CONF_TASK_COUNT, default=1): cv.int_range(min=1, max=8),
             cv.Optional(
                 CONF_USERAGENT,
@@ -110,24 +113,19 @@ async def to_code(config):
 
     if config[CONF_VERIFY_SSL]:
         if ca_cert_path := config.get(CONF_CA_CERTIFICATE_PATH):
-            with open(ca_cert_path, encoding="utf-8") as f:
+            with pathlib.Path(ca_cert_path).open(encoding="utf-8") as f:
                 cg.add(var.set_ca_certificate(f.read()))
         else:
             # Setting CONFIG_MBEDTLS_CERTIFICATE_BUNDLE directly selects the full bundle
             esp32.require_certificate_bundle()
-
-    esp32.add_idf_sdkconfig_option(
-        "CONFIG_ESP_TLS_INSECURE", not config[CONF_VERIFY_SSL]
-    )
-    esp32.add_idf_sdkconfig_option(
-        "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", not config[CONF_VERIFY_SSL]
-    )
+    else:
+        esp32.allow_insecure_tls()
 
 
 # ── URL validator ─────────────────────────────────────────────────────────────
 def _validate_url(value):
     value = cv.url(value)
-    if value.startswith("http://") or value.startswith("https://"):
+    if value.startswith(("http://", "https://")):
         return value
     raise cv.Invalid("URL must start with 'http://' or 'https://'")
 
@@ -143,18 +141,15 @@ _BODY_EXTENSION = {
 
 _ACTION_BASE_SCHEMA = cv.Schema(
     {
-        cv.GenerateID(CONF_HTTP_REQUEST_ASYNC_ID): cv.use_id(
-            HttpRequestAsyncComponent
-        ),
+        cv.GenerateID(CONF_HTTP_REQUEST_ASYNC_ID): cv.use_id(HttpRequestAsyncComponent),
         cv.Required(CONF_URL): cv.templatable(_validate_url),
         cv.Optional(CONF_REQUEST_HEADERS): cv.All(
             cv.Schema({cv.string: cv.templatable(cv.string)})
         ),
         cv.Optional(CONF_COLLECT_HEADERS): cv.ensure_list(cv.string),
+        cv.Optional(CONF_TIMEOUT): cv.templatable(cv.positive_time_period_milliseconds),
         cv.Optional(CONF_CAPTURE_RESPONSE, default=False): cv.boolean,
-        cv.Optional(
-            CONF_MAX_RESPONSE_BUFFER_SIZE, default="1kB"
-        ): cv.validate_bytes,
+        cv.Optional(CONF_MAX_RESPONSE_BUFFER_SIZE, default="1kB"): cv.validate_bytes,
         cv.Optional(CONF_ON_RESPONSE): automation.validate_automation(single=True),
         cv.Optional(CONF_ON_ERROR): automation.validate_automation(single=True),
     }
@@ -207,6 +202,10 @@ async def _build_action(config, action_id, template_arg, args):
 
     cg.add(var.set_max_response_buffer_size(config[CONF_MAX_RESPONSE_BUFFER_SIZE]))
 
+    if CONF_TIMEOUT in config:
+        timeout_t = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
+        cg.add(var.set_timeout(timeout_t))
+
     # Request headers
     request_headers = config.get(CONF_REQUEST_HEADERS, {})
     if request_headers:
@@ -231,9 +230,7 @@ async def _build_action(config, action_id, template_arg, args):
         if isinstance(json_cfg, Lambda):
             # Lambda receives (Ts..., JsonObject root) and returns void.
             args_ = args + [(cg.JsonObject, "root")]
-            lambda_ = await cg.process_lambda(
-                json_cfg, args_, return_type=cg.void
-            )
+            lambda_ = await cg.process_lambda(json_cfg, args_, return_type=cg.void)
             cg.add(var.set_json(lambda_))
         else:
             # Static/templatable key→value dict

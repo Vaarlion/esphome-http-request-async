@@ -39,11 +39,22 @@ for the case where WiFi drops between enqueue and execution.
 
 ### `stop_generation_` counter in the action
 
-`stop()` increments `stop_generation_`. All three lambdas stored in
+`stop()` increments the atomic `stop_generation_`. All three lambdas stored in
 `PendingRequest` capture the value at `play_complex()` time and do nothing if it
 has changed, so a stop drops every request in flight (`mode: parallel` /
 `queued` included) while requests started after it run normally. Same pattern
-as ESPHome's `WaitUntilAction`.
+as ESPHome's `WaitUntilAction`. The request also points at the counter, so the
+worker skips a stopped request still in the queue and closes one in progress at
+the next checkpoint (after headers, between redirect hops, between body reads).
+
+### Shutdown drains synchronously
+
+`loop()` stops running once a reboot starts. `on_safe_shutdown()` bumps
+`shutdown_generation_`, which drops every request queued so far (the worker skips
+them, `loop()` calls their `on_abandon_cb` to stop the action). From then on
+`enqueue_request()` and `on_shutdown()` call `drain_()`, which pumps `loop()`
+until `outstanding_` is 0, so `on_shutdown:` requests are sent before the reboot.
+`wait_for_worker_()` is the seam the native tests use to run the worker inline.
 
 ### ESP-IDF only
 
@@ -59,6 +70,7 @@ ESP-IDF will fail at the schema validation level (`cv.only_on_esp32`).
 http_request_async/
 ├── CLAUDE.md                       ← you are here
 ├── Makefile                        ← ALL dev operations go through here
+├── ruff.toml / .clang-format       ← copies of ESPHome's lint configs (make lint)
 ├── README.md                       ← user-facing documentation
 ├── .gitignore
 ├── .claude/
@@ -88,6 +100,7 @@ http_request_async/
 │   └── esphome/
 │       ├── test_config.yaml        ← Tier 3: ESPHome compile check (no secrets, no flash)
 │       ├── test_config_tls.yaml    ← Tier 3: same config with verify_ssl: true (CA-bundle path)
+│       ├── test_config_multi.yaml  ← Tier 3: two hubs (verify_ssl true + false) in one build
 │       ├── hardware_test.yaml      ← Tier 4: self-running hardware test suite (16 tests)
 │       ├── secrets.yaml            ← gitignored; copy from secrets.yaml.example
 │       └── secrets.yaml.example   ← template (wifi, api, ota)
@@ -111,7 +124,9 @@ make check-deps        # verify all tools are present and the venv is ready
 make test              # run C++ unit tests + Python schema tests
 make test-native       # C++ tests only (no esphome/python/venv needed)
 make test-python       # Python tests only — auto-runs `make init` if venv missing
-make compile           # esphome compile check, both configs, warnings fail (no hardware)
+make lint              # ruff + clang-format check with ESPHome's own configs
+make format            # apply ruff + clang-format fixes
+make compile           # esphome compile check, all configs, warnings fail (no hardware)
 make flash             # warning-checked compile + OTA flash hardware test suite + tail logs
 make logs              # tail logs from the running device (no reflash)
 make clean             # remove all build artefacts, incl. the ESPHome build tree
@@ -153,7 +168,7 @@ The `upgrade` target is the only thing that needs to run. If `make test` and
 | Modified `http_request_async.h` or action template | `make test-native` |
 | Modified `http_request_async_idf.cpp` | `make test-native && make compile` |
 | Added a new YAML key end-to-end | `make test && make compile` |
-| Before committing | `make test && make compile` |
+| Before committing | `make lint && make test && make compile` |
 
 ---
 
@@ -174,7 +189,7 @@ Runs in seconds, no hardware, no ESPHome install needed.
 codegen and generated C++ both compile. Catches type mismatches and missing
 imports that can't be caught locally. Requires ESPHome installed. Builds
 `test_config.yaml` (`verify_ssl: false`) and `test_config_tls.yaml` (overlay,
-`verify_ssl: true`, compiles the CA-bundle path). Any compiler warning in the
+`verify_ssl: true`, compiles the CA-bundle path) and `test_config_multi.yaml` (two hubs). Any compiler warning in the
 component sources, the generated `main.cpp` or the YAML lambdas (reported
 against the YAML via `#line`) fails the target; the component's objects are
 deleted first so cached builds can't hide warnings. ESPHome's own `WARNING`
@@ -321,7 +336,7 @@ ESPHome's codebase eventually):
 ## Known limitations (v0.1)
 
 - HTTPS requires `verify_ssl: false` or a bundled CA. Per-request CA certs not yet supported.
-- No request cancellation after enqueue (the request runs to completion or timeout).
+- Cancellation only takes effect between network steps; a request waiting on a slow server holds its worker until it answers or times out.
 - JSON body via `json:` dict form only supports string values (not nested objects).
   Use the `json: |-` lambda form for nested objects or non-string values.
 - Queue depth is fixed at 8 pending requests. Overflow fires `on_error`.

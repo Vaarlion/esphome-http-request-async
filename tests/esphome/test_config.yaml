@@ -158,6 +158,7 @@ script:
     then:
       - http_request_async.get:
           url: "http://192.168.1.100/ping"
+          timeout: 1500ms
           on_error:
             then:
               - logger.log: "Ping failed"
@@ -195,6 +196,7 @@ script:
               - http_request_async.send:
                   method: PUT
                   url: "http://192.168.1.100/inner-send"
+                  timeout: !lambda 'return body.empty() ? 1000 : 3000;'
                   body: !lambda 'return body;'
               # Chained after the nested requests — on_complete_cb → play_next_()
               - logger.log:

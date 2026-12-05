@@ -11,8 +11,8 @@ Run:
 """
 
 import asyncio
-import sys
 from pathlib import Path
+import sys
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -25,9 +25,11 @@ sys.path.insert(0, str(repo_root))
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+
 def _component():
     """Return the http_request_async module (cached after first import)."""
     import components.http_request_async as component  # noqa: PLC0415
+
     return component
 
 
@@ -47,6 +49,7 @@ def _get_action_schemas():
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
+
 @pytest.fixture(autouse=True)
 def mock_esphome_core():
     """
@@ -61,7 +64,10 @@ def mock_esphome_core():
     # cv binds CORE at import; patch it too or it keeps the first test's mock
     import esphome.config_validation as cv_module  # noqa: PLC0415
 
-    with patch("esphome.core.CORE") as mock_core, patch.object(cv_module, "CORE", mock_core):
+    with (
+        patch("esphome.core.CORE") as mock_core,
+        patch.object(cv_module, "CORE", mock_core),
+    ):
         # New API (2026.x): target_platform is a Platform StrEnum value.
         mock_core.target_platform = "esp32"
         # A MagicMock path would make open() read fd 1
@@ -80,17 +86,20 @@ def mock_esphome_core():
 # Hub schema tests
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestHubSchema:
     def test_minimal_config_is_valid(self):
         """An empty hub config should be valid (all keys optional)."""
-        import esphome.config_validation as cv
         schema = _get_schema()
         # Should not raise
         result = schema({})
         assert result is not None
 
+    def test_several_hubs_allowed(self):
+        """Several hubs, e.g. one with verify_ssl: false next to a verifying one."""
+        assert _component().MULTI_CONF is True
+
     def test_default_timeout(self):
-        import esphome.config_validation as cv
         schema = _get_schema()
         result = schema({})
         # ESPHome 2026.x returns TimePeriodMilliseconds; use total_milliseconds.
@@ -112,9 +121,10 @@ class TestHubSchema:
         assert result["task_stack_size"] == 8192
 
     def test_default_task_priority(self):
+        """The main loop's priority: on a single-core chip anything higher preempts it during TLS crypto."""
         schema = _get_schema()
         result = schema({})
-        assert result["task_priority"] == 5
+        assert result["task_priority"] == 1
 
     def test_custom_timeout(self):
         schema = _get_schema()
@@ -123,18 +133,21 @@ class TestHubSchema:
 
     def test_invalid_task_priority_too_high(self):
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises(cv.Invalid):
             schema({"task_priority": 25})  # max is 24
 
     def test_invalid_task_priority_zero(self):
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises(cv.Invalid):
             schema({"task_priority": 0})  # min is 1
 
     def test_invalid_redirect_limit_too_high(self):
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises(cv.Invalid):
             schema({"redirect_limit": 10})  # max is 9
@@ -162,12 +175,14 @@ class TestHubSchema:
 
     def test_invalid_task_count_zero(self):
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises(cv.Invalid):
             schema({"task_count": 0})  # min is 1
 
     def test_invalid_task_count_too_high(self):
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises(cv.Invalid):
             schema({"task_count": 9})  # max is 8
@@ -175,12 +190,14 @@ class TestHubSchema:
     def test_task_stack_size_below_minimum(self):
         """task_stack_size below 4096 must be rejected — too small for a functional FreeRTOS task."""
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises(cv.Invalid):
             schema({"task_stack_size": 4095})
 
     def test_task_stack_size_above_maximum(self):
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises(cv.Invalid):
             schema({"task_stack_size": 65537})
@@ -188,12 +205,14 @@ class TestHubSchema:
     def test_buffer_size_rx_overflow_rejected(self):
         """buffer_size_rx is a uint16_t; 65536 must be rejected."""
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises((cv.Invalid, Exception)):
             schema({"buffer_size_rx": 65536})
 
     def test_buffer_size_tx_overflow_rejected(self):
         import esphome.config_validation as cv
+
         schema = _get_schema()
         with pytest.raises((cv.Invalid, Exception)):
             schema({"buffer_size_tx": 65536})
@@ -203,9 +222,11 @@ class TestHubSchema:
 # Action schema tests
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestGetActionSchema:
     def test_url_is_required(self):
         import esphome.config_validation as cv
+
         schemas = _get_action_schemas()
         with pytest.raises((cv.Invalid, KeyError)):
             schemas["get"]({})  # missing url
@@ -231,24 +252,56 @@ class TestGetActionSchema:
         result = schemas["get"]({"url": "http://example.com", "capture_response": True})
         assert result["capture_response"] is True
 
+    def test_timeout_absent_by_default(self):
+        schemas = _get_action_schemas()
+        for name in ("get", "post"):
+            assert "timeout" not in schemas[name]({"url": "http://example.com"})
+        assert "timeout" not in schemas["send"](
+            {"url": "http://example.com", "method": "PUT"}
+        )
+
+    def test_timeout_accepted(self):
+        from esphome.core import TimePeriod
+
+        schemas = _get_action_schemas()
+        for name in ("get", "post"):
+            result = schemas[name]({"url": "http://example.com", "timeout": "1500ms"})
+            assert result["timeout"] == TimePeriod(milliseconds=1500)
+        result = schemas["send"](
+            {"url": "http://example.com", "method": "PUT", "timeout": "2s"}
+        )
+        assert result["timeout"] == TimePeriod(seconds=2)
+
+    def test_timeout_negative_rejected(self):
+        import esphome.config_validation as cv
+
+        schemas = _get_action_schemas()
+        with pytest.raises(cv.Invalid):
+            schemas["get"]({"url": "http://example.com", "timeout": "-1s"})
+
     def test_request_headers_accepted(self):
         schemas = _get_action_schemas()
-        result = schemas["get"]({
-            "url": "http://example.com",
-            "request_headers": {"Content-Type": "application/json"},
-        })
+        result = schemas["get"](
+            {
+                "url": "http://example.com",
+                "request_headers": {"Content-Type": "application/json"},
+            }
+        )
         assert result["request_headers"] == {"Content-Type": "application/json"}
 
     def test_collect_headers_accepted(self):
         schemas = _get_action_schemas()
-        result = schemas["get"]({
-            "url": "http://example.com",
-            "collect_headers": ["Content-Type", "X-Request-Id"],
-        })
+        result = schemas["get"](
+            {
+                "url": "http://example.com",
+                "collect_headers": ["Content-Type", "X-Request-Id"],
+            }
+        )
         assert "Content-Type" in result["collect_headers"]
 
     def test_invalid_url_scheme(self):
         import esphome.config_validation as cv
+
         schemas = _get_action_schemas()
         with pytest.raises(cv.Invalid):
             schemas["get"]({"url": "ftp://example.com"})
@@ -262,30 +315,38 @@ class TestPostActionSchema:
 
     def test_json_lambda_accepted(self):
         from esphome.core import Lambda
+
         schemas = _get_action_schemas()
-        result = schemas["post"]({
-            "url": "http://example.com",
-            "json": Lambda('root["key"] = "val";'),
-        })
+        result = schemas["post"](
+            {
+                "url": "http://example.com",
+                "json": Lambda('root["key"] = "val";'),
+            }
+        )
         assert isinstance(result["json"], Lambda)
 
     def test_json_dict_accepted(self):
         schemas = _get_action_schemas()
-        result = schemas["post"]({
-            "url": "http://example.com",
-            "json": {"key": "value", "other": "thing"},
-        })
+        result = schemas["post"](
+            {
+                "url": "http://example.com",
+                "json": {"key": "value", "other": "thing"},
+            }
+        )
         assert result["json"]["key"] == "value"
 
     def test_body_and_json_are_exclusive(self):
         import esphome.config_validation as cv
+
         schemas = _get_action_schemas()
         with pytest.raises(cv.Invalid):
-            schemas["post"]({
-                "url": "http://example.com",
-                "body": "raw body",
-                "json": {"key": "value"},
-            })
+            schemas["post"](
+                {
+                    "url": "http://example.com",
+                    "body": "raw body",
+                    "json": {"key": "value"},
+                }
+            )
 
     def test_body_accepted(self):
         schemas = _get_action_schemas()
@@ -296,6 +357,7 @@ class TestPostActionSchema:
 class TestSendActionSchema:
     def test_method_is_required(self):
         import esphome.config_validation as cv
+
         schemas = _get_action_schemas()
         with pytest.raises((cv.Invalid, KeyError)):
             schemas["send"]({"url": "http://example.com"})  # missing method
@@ -308,6 +370,7 @@ class TestSendActionSchema:
 
     def test_invalid_method(self):
         import esphome.config_validation as cv
+
         schemas = _get_action_schemas()
         with pytest.raises(cv.Invalid):
             schemas["send"]({"url": "http://example.com", "method": "HEAD"})
@@ -329,6 +392,7 @@ class TestSendActionSchema:
 # mbedTLS layer — so these tests directly cover the original bug (CA bundle
 # being attached while verification was supposed to be off).
 
+
 class TestSslCodegen:
     """Verify that to_code() emits the correct sdkconfig options for TLS."""
 
@@ -339,8 +403,10 @@ class TestSslCodegen:
         which add_idf_sdkconfig_option() calls were made; the variable mock is
         on self.mock_var.
         """
-        with patch("components.http_request_async.cg") as mock_cg, \
-             patch("components.http_request_async.esp32") as mock_esp32:
+        with (
+            patch("components.http_request_async.cg") as mock_cg,
+            patch("components.http_request_async.esp32") as mock_esp32,
+        ):
             mock_var = self.mock_var = MagicMock()
             mock_cg.new_Pvariable.return_value = mock_var
             mock_cg.register_component = AsyncMock()
@@ -363,15 +429,12 @@ class TestSslCodegen:
         mock_esp32 = self._run_to_code({"verify_ssl": True})
         mock_esp32.require_certificate_bundle.assert_called_once_with()
         direct = [
-            c for c in mock_esp32.add_idf_sdkconfig_option.call_args_list
+            c
+            for c in mock_esp32.add_idf_sdkconfig_option.call_args_list
             if c.args and c.args[0].startswith("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE")
         ]
-        assert not direct, f"bundle sdkconfig must be left to the esp32 component; found: {direct}"
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_INSECURE", False
-        )
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", False
+        assert not direct, (
+            f"bundle sdkconfig must be left to the esp32 component; found: {direct}"
         )
 
     def test_ca_certificate_path_embeds_pem_instead_of_bundle(self, tmp_path):
@@ -380,7 +443,9 @@ class TestSslCodegen:
         ca = tmp_path / "ca.pem"
         ca.write_text(pem, encoding="utf-8")
 
-        mock_esp32 = self._run_to_code({"verify_ssl": True, "ca_certificate_path": str(ca)})
+        mock_esp32 = self._run_to_code(
+            {"verify_ssl": True, "ca_certificate_path": str(ca)}
+        )
 
         self.mock_var.set_ca_certificate.assert_called_once_with(pem)
         mock_esp32.require_certificate_bundle.assert_not_called()
@@ -401,7 +466,8 @@ class TestSslCodegen:
 
         mock_esp32.require_certificate_bundle.assert_not_called()
         bundle_enabled = [
-            c for c in mock_esp32.add_idf_sdkconfig_option.call_args_list
+            c
+            for c in mock_esp32.add_idf_sdkconfig_option.call_args_list
             if c == call("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
         ]
         assert not bundle_enabled, (
@@ -409,22 +475,25 @@ class TestSslCodegen:
             f"found calls: {mock_esp32.add_idf_sdkconfig_option.call_args_list}"
         )
 
-    def test_verify_ssl_false_sets_insecure_flags(self):
-        """verify_ssl: false must set both ESP-IDF insecure options."""
+    def test_verify_ssl_false_allows_insecure_tls(self):
+        """verify_ssl: false goes through the esp32 helper that owns the global flags."""
         mock_esp32 = self._run_to_code({"verify_ssl": False})
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_INSECURE", True
-        )
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", True
-        )
+        mock_esp32.allow_insecure_tls.assert_called_once_with()
 
-    def test_verify_ssl_true_does_not_set_insecure_flags(self):
-        """verify_ssl: true must not leave the insecure flags enabled."""
+    def test_verify_ssl_true_leaves_insecure_flags_alone(self):
+        """
+        The flags are global: switching them off would undo a verify_ssl: false
+        from another hub or from the built-in http_request in the same build.
+        """
         mock_esp32 = self._run_to_code({"verify_ssl": True})
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_INSECURE", False
-        )
-        mock_esp32.add_idf_sdkconfig_option.assert_any_call(
-            "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", False
+        mock_esp32.allow_insecure_tls.assert_not_called()
+        touched = [
+            c
+            for c in mock_esp32.add_idf_sdkconfig_option.call_args_list
+            if c.args
+            and c.args[0]
+            in {"CONFIG_ESP_TLS_INSECURE", "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY"}
+        ]
+        assert not touched, (
+            f"insecure flags must not be set by a verifying hub; found: {touched}"
         )

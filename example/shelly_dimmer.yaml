@@ -35,7 +35,6 @@ http_request_async:
   follow_redirects: false    # Shelly doesn't redirect
   buffer_size_rx: 1024       # Shelly responses are small
   task_stack_size: 8192
-  task_priority: 5
 
 globals:
   - id: dimmer_outputs

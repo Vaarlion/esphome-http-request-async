@@ -96,6 +96,15 @@ inline BaseType_t xTaskCreate(void (*)(void *), const char *, uint32_t,
   return pdPASS;
 }
 
+inline BaseType_t g_last_task_core = -1;
+inline BaseType_t xTaskCreatePinnedToCore(void (*)(void *), const char *, uint32_t, void *, uint32_t,
+                                          TaskHandle_t *handle, BaseType_t core) {
+  g_last_task_core = core;
+  if (handle)
+    *handle = reinterpret_cast<void *>(1);
+  return pdPASS;
+}
+
 // ── esp_err stubs ─────────────────────────────────────────────────────────────
 using esp_err_t = int;
 constexpr esp_err_t ESP_OK = 0;
@@ -142,6 +151,8 @@ class Component {
   virtual void loop() {}
   virtual void dump_config() {}
   virtual float get_setup_priority() const { return 0.0f; }
+  virtual void on_safe_shutdown() {}
+  virtual void on_shutdown() {}
   void mark_failed() { failed_ = true; }
   bool is_failed() const { return failed_; }
 
@@ -303,6 +314,13 @@ inline std::string build_json(std::function<void(JsonObject)> builder) {
 }  // namespace json
 
 // ── Network connectivity flag ─────────────────────────────────────────────────
+
+struct Application {
+  void feed_wdt() {}
+};
+inline Application App;
+
+inline void delay(uint32_t /*ms*/) {}
 
 namespace network {
 inline bool g_is_connected = true;
